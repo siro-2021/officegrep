@@ -13,7 +13,7 @@ def get_parser():
         description="Search text and Excel files for a query, like grep, with location info.",
         formatter_class=configargparse.ArgumentDefaultsHelpFormatter
     )
-    parser.add_argument("query", help="The string or regex pattern to search for.")
+    parser.add_argument("query", help="The string or regex pattern to search for. Can specify multiple queries for OR search wrapped in brackets, e.g. '[query1,query2]'.")
     parser.add_argument("path", help="The file or directory path to search in.")
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
