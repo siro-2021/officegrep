@@ -31,21 +31,29 @@ def get_parser():
                         help="Output the row containing the match. Takes [start_col],[end_col].")
     return parser
 
-def compile_query(query_str, is_regex, ignore_case):
-    flags = re.IGNORECASE if ignore_case else 0
-    if is_regex:
-        try:
-            return re.compile(query_str, flags)
-        except re.error as e:
-            print(f"Error: Invalid regular expression '{query_str}': {e}", file=sys.stderr)
-            sys.exit(1)
+def compile_queries(query_str, is_regex, ignore_case):
+    # Check if queries are wrapped in brackets (e.g., [gemini,openai])
+    if query_str.startswith('[') and query_str.endswith(']'):
+        raw_queries = query_str[1:-1].split(',')
     else:
-        # For literal match, we can escape the query and use regex,
-        # or do simple string containment check. Using regex helper simplifies interface.
-        escaped = re.escape(query_str)
-        return re.compile(escaped, flags)
+        raw_queries = [query_str]
+        
+    patterns = []
+    flags = re.IGNORECASE if ignore_case else 0
+    for q in raw_queries:
+        q_stripped = q.strip()
+        if is_regex:
+            try:
+                patterns.append(re.compile(q_stripped, flags))
+            except re.error as e:
+                print(f"Error: Invalid regular expression '{q_stripped}': {e}", file=sys.stderr)
+                sys.exit(1)
+        else:
+            escaped = re.escape(q_stripped)
+            patterns.append(re.compile(escaped, flags))
+    return patterns
 
-def search_text_file(filepath, pattern, verbose):
+def search_text_file(filepath, patterns, verbose):
     if verbose:
         print(f"[Verbose] Searching text file: {filepath}", file=sys.stderr)
         
@@ -76,8 +84,9 @@ def search_text_file(filepath, pattern, verbose):
     for line_num, line in enumerate(content, start=1):
         # strip trailing newline for presentation but keep text for match
         clean_line = line.rstrip("\r\n")
-        if pattern.search(clean_line):
+        if any(pat.search(clean_line) for pat in patterns):
             print(f"{filepath}:{line_num}:{clean_line}")
+
 
 def format_value(val):
     return str(val) if val is not None else ""
@@ -156,7 +165,7 @@ def handle_output_row(sheet, hit_col_idx, row_idx, start_col, end_col, filepath,
         label = get_range_label(start_col, end_col)
         print(f"{filepath} ({sheet_name}): Row {row_idx} ({label}): [{format_range_values(vals)}] | {cell_ref} -> {hit_val}")
 
-def search_excel_file(filepath, pattern, args):
+def search_excel_file(filepath, patterns, args):
     if args.verbose:
         print(f"[Verbose] Searching Excel file: {filepath}", file=sys.stderr)
         
@@ -198,7 +207,7 @@ def search_excel_file(filepath, pattern, args):
                 if val is None:
                     continue
                 val_str = str(val)
-                if pattern.search(val_str):
+                if any(pat.search(val_str) for pat in patterns):
                     col_letter = get_column_letter(col_idx)
                     cell_ref = f"{col_letter}{row_idx}"
                     
@@ -221,7 +230,7 @@ def main():
     parser = get_parser()
     args = parser.parse_args()
     
-    pattern = compile_query(args.query, args.regex, args.ignore_case)
+    patterns = compile_queries(args.query, args.regex, args.ignore_case)
     
     target_path = args.path
     import glob
@@ -237,9 +246,10 @@ def main():
     def process_file(filepath):
         _, ext = os.path.splitext(filepath.lower())
         if ext in [".md", ".txt", ".csv", ".tsv"]:
-            search_text_file(filepath, pattern, args.verbose)
+            search_text_file(filepath, patterns, args.verbose)
         elif ext in [".xlsx", ".xlsm"]:
-            search_excel_file(filepath, pattern, args)
+            search_excel_file(filepath, patterns, args)
+
             
     for p in matched_paths:
         if os.path.isfile(p):

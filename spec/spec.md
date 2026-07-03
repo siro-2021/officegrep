@@ -10,9 +10,12 @@ officegrep
 ## 使い方
 ```commandline
 officegrep 検索文字列 c:\work\dir
+officegrep [検索文字列1,検索文字列2,...] c:\work\dir
 officegrep 検索文字列 *.xlsx
 ```
 ※Windows環境の制限に対応するため、プログラム側でパスのワイルドカード展開（Globbing: `*` や `?`）をサポートしています。
+※検索クエリを `[クエリ1,クエリ2,...]` のように括弧で囲んでカンマ区切りで複数指定した場合、いずれかのクエリにマッチするものを検索（OR検索）します。
+
 
 
 ## 対応形式
