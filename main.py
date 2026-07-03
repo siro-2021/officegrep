@@ -1,6 +1,7 @@
 import os
 import sys
 import re
+import fnmatch
 import configargparse
 import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
@@ -15,7 +16,8 @@ def get_parser():
         add_help=False
     )
     parser.add_argument("--help", action="help", help="show this help message and exit")
-    parser.add_argument("query", help="The string or regex pattern to search for. Can specify multiple queries for OR search wrapped in brackets, e.g. '[query1,query2]'.")
+    parser.add_argument("query", nargs="?", default=None,
+                        help="The string or regex pattern to search for. Can specify multiple queries for OR search wrapped in brackets, e.g. '[query1,query2]'.")
     parser.add_argument("path", help="The file or directory path to search in.")
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
@@ -23,9 +25,12 @@ def get_parser():
     parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively.")
     parser.add_argument("--regex", action="store_true", help="Treat query as a regular expression.")
     parser.add_argument("-l", "--files-with-matches", action="store_true", help="Only print the names of files with matching lines/cells.")
+    parser.add_argument("-L", "--files-without-match", action="store_true", help="Only print the names of files that contain no matches.")
     parser.add_argument("-v", "--invert-match", action="store_true", help="Invert the sense of matching, to select non-matching lines/cells.")
     parser.add_argument("-x", "--line-regexp", action="store_true", help="Force PATTERN to match only whole lines/cell values.")
     parser.add_argument("-h", "--no-filename", action="store_true", help="Suppress the prefixing of file names on output.")
+    parser.add_argument("-H", "--with-filename", action="store_true",
+                        help="Print the file name for each match. This is the default when there is more than one file to search.")
     parser.add_argument("-c", "--count", action="store_true", help="Only print a count of matching lines/cells per file.")
     parser.add_argument("-w", "--word-regexp", action="store_true", help="Force PATTERN to match only whole words.")
     parser.add_argument("-o", "--only-matching", action="store_true", help="Show only the part of a line/cell that matches PATTERN.")
@@ -46,6 +51,12 @@ def get_parser():
                         help="Print NUM columns of output context to the left and right of matching cells.")
     parser.add_argument("-q", "--quiet", "--silent", action="store_true",
                         help="Quiet mode. Do not write anything to standard output. Exit immediately with status 0 if any match is found.")
+    parser.add_argument("-m", "--max-count", type=int, default=0,
+                        help="Stop reading a file after NUM matching lines/cells.")
+    parser.add_argument("-f", "--file", action="append", default=[],
+                        help="Obtain PATTERNS from FILE, one per line. Can be specified multiple times.")
+    parser.add_argument("--exclude", action="append", default=[],
+                        help="Skip files whose base name matches PATTERN (using glob wildcards like * or ?). Can be specified multiple times.")
     
     parser.add_argument("--output-column", default=None,
                         help="Output the column containing the match transposed (Excel xlsx/xlsm only). Takes rows (e.g. 5, 5,10, or 5:10).")
@@ -119,12 +130,15 @@ def parse_search_rows(row_str, arg_name="--search-row"):
                 sys.exit(1)
     return rows
 
-def compile_queries(query_str, is_regex, ignore_case, line_regexp=False, word_regexp=False):
-    # Check if queries are wrapped in brackets (e.g., [gemini,openai])
-    if query_str.startswith('[') and query_str.endswith(']'):
-        raw_queries = query_str[1:-1].split(',')
+def compile_queries(query_input, is_regex, ignore_case, line_regexp=False, word_regexp=False):
+    if isinstance(query_input, list):
+        raw_queries = query_input
     else:
-        raw_queries = [query_str]
+        # Check if queries are wrapped in brackets (e.g., [gemini,openai])
+        if query_input.startswith('[') and query_input.endswith(']'):
+            raw_queries = query_input[1:-1].split(',')
+        else:
+            raw_queries = [query_input]
         
     patterns = []
     flags = re.IGNORECASE if ignore_case else 0
@@ -211,12 +225,15 @@ def search_text_file(filepath, patterns, args):
                 matched_indices.append(line_num)
                 line_matches[line_num] = True
                 match_count += 1
+                
+        # Terminate scan early if max-count limit is reached
+        if args.max_count > 0 and len(matched_indices) >= args.max_count:
+            break
 
-    if args.files_with_matches and match_count > 0:
-        print(filepath)
+    if args.files_output_mode in ["with_matches", "without_match"] and match_count > 0:
         return True
 
-    if not args.count:
+    if not args.count and args.files_output_mode == "normal":
         before_ctx = max(args.before_context, args.context)
         after_ctx = max(args.after_context, args.context)
         
@@ -244,7 +261,7 @@ def search_text_file(filepath, patterns, args):
                 
                 sep = ":" if is_match_line else "-"
                 parts = []
-                if not args.no_filename:
+                if args.show_filename:
                     parts.append(filepath)
                 if not args.no_location:
                     parts.append(str(idx))
@@ -271,7 +288,7 @@ def search_text_file(filepath, patterns, args):
         else:
             for idx in matched_indices:
                 parts = []
-                if not args.no_filename:
+                if args.show_filename:
                     parts.append(filepath)
                 if not args.no_location:
                     parts.append(str(idx))
@@ -290,8 +307,12 @@ def search_text_file(filepath, patterns, args):
                     else:
                         print(f"{prefix}{clean_line}")
 
+    limit_reached = args.max_count > 0 and len(matched_indices) >= args.max_count
+    if args.count and limit_reached and args.verbose:
+        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
+
     if args.count:
-        if args.no_filename:
+        if not args.show_filename:
             print(f"{match_count}")
         else:
             print(f"{filepath}:{match_count}")
@@ -332,7 +353,7 @@ def handle_output_column(sheet, col_idx, hit_row_idx, output_rows, filepath, she
         right_part = f" | Col {col_letter} ({right_label}): [{format_range_values(right_vals)}]"
         
     parts = []
-    if not args.no_filename:
+    if args.show_filename:
         parts.append(filepath)
     if not args.no_sheetname:
         parts.append(f"({sheet_name})")
@@ -362,7 +383,7 @@ def handle_output_row(sheet, hit_col_idx, row_idx, output_cols, filepath, sheet_
         right_part = f" | Row {row_idx} ({right_label}): [{format_range_values(right_vals)}]"
         
     parts = []
-    if not args.no_filename:
+    if args.show_filename:
         parts.append(filepath)
     if not args.no_sheetname:
         parts.append(f"({sheet_name})")
@@ -401,8 +422,11 @@ def search_excel_file(filepath, patterns, args):
     before_c = max(args.before_col, args.col_context)
     after_c = max(args.after_col, args.col_context)
 
+    limit_reached = False
     match_count = 0
     for sheet in wb.worksheets:
+        if limit_reached:
+            break
         # Generator helper to iterate through matching target cells efficiently
         def get_cells_to_scan(s, s_rows, s_cols):
             if s_rows is not None:
@@ -423,6 +447,8 @@ def search_excel_file(filepath, patterns, args):
 
         # Scan target cells
         for r_idx, c_idx, cell in get_cells_to_scan(sheet, search_rows, search_cols):
+            if limit_reached:
+                break
             val = cell.value
             if val is None:
                 continue
@@ -440,12 +466,14 @@ def search_excel_file(filepath, patterns, args):
                 if matches:
                     matches.sort(key=lambda x: x[0])
                     for _, matched_text in matches:
-                        if args.files_with_matches:
-                            print(filepath)
+                        if args.files_output_mode in ["with_matches", "without_match"]:
                             return True
                         match_count += 1
                         
-                        if not args.count:
+                        if args.max_count > 0 and match_count >= args.max_count:
+                            limit_reached = True
+                        
+                        if not args.count and args.files_output_mode == "normal":
                             col_letter = get_column_letter(c_idx)
                             cell_ref = f"{col_letter}{r_idx}"
                             
@@ -473,14 +501,14 @@ def search_excel_file(filepath, patterns, args):
                                         target_cols.add(c)
                             
                             if args.no_location:
-                                prefix = "" if args.no_filename else f"{filepath}: "
+                                prefix = f"{filepath}: " if args.show_filename else ""
                                 if args.location_only:
                                     print(prefix.rstrip(": "))
                                 else:
                                     print(f"{prefix}{matched_text}")
                             else:
                                 parts = []
-                                if not args.no_filename:
+                                if args.show_filename:
                                     parts.append(filepath)
                                 if not args.no_sheetname:
                                     parts.append(f"({sheet.title})")
@@ -503,17 +531,22 @@ def search_excel_file(filepath, patterns, args):
                                     else:
                                         prefix = f"{prefix_base}: {cell_ref} -> " if prefix_base else f"{cell_ref} -> "
                                         print(f"{prefix}{matched_text}")
+                        if limit_reached:
+                            break
             else:
                 is_match = any(pat.search(val_str) for pat in patterns)
                 if args.invert_match:
                     is_match = not is_match
                     
                 if is_match:
-                    if args.files_with_matches:
-                        print(filepath)
+                    if args.files_output_mode in ["with_matches", "without_match"]:
                         return True
                     match_count += 1
-                    if not args.count:
+                    
+                    if args.max_count > 0 and match_count >= args.max_count:
+                        limit_reached = True
+                        
+                    if not args.count and args.files_output_mode == "normal":
                         col_letter = get_column_letter(c_idx)
                         cell_ref = f"{col_letter}{r_idx}"
                         
@@ -540,14 +573,14 @@ def search_excel_file(filepath, patterns, args):
                                     target_cols.add(c)
                         
                         if args.no_location:
-                            prefix = "" if args.no_filename else f"{filepath}: "
+                            prefix = f"{filepath}: " if args.show_filename else ""
                             if args.location_only:
                                 print(prefix.rstrip(": "))
                             else:
                                 print(f"{prefix}{val_str}")
                         else:
                             parts = []
-                            if not args.no_filename:
+                            if args.show_filename:
                                 parts.append(filepath)
                             if not args.no_sheetname:
                                 parts.append(f"({sheet.title})")
@@ -571,8 +604,12 @@ def search_excel_file(filepath, patterns, args):
                                     prefix = f"{prefix_base}: {cell_ref} -> " if prefix_base else f"{cell_ref} -> "
                                     print(f"{prefix}{val_str}")
 
+    limit_reached = args.max_count > 0 and match_count >= args.max_count
+    if args.count and limit_reached and args.verbose:
+        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
+
     if args.count:
-        if args.no_filename:
+        if not args.show_filename:
             print(f"{match_count}")
         else:
             print(f"{filepath}:{match_count}")
@@ -583,16 +620,118 @@ def search_excel_file(filepath, patterns, args):
     return match_count > 0
 
 
+def should_exclude(filepath, filename, exclude_patterns):
+    # Default file name exclusions
+    lower_name = filename.lower()
+    if filename.startswith("~$") or lower_name.endswith(".tmp"):
+        return True
+        
+    if lower_name in [".ds_store", "thumbs.db", "desktop.ini"]:
+        return True
+        
+    # Default directory exclusions (VCS & IDE folders)
+    normalized_path = filepath.replace("\\", "/")
+    path_parts = normalized_path.split("/")
+    if any(part in [".git", ".svn", ".idea", ".zed"] for part in path_parts):
+        return True
+        
+    # User specified exclusions
+    for pattern in exclude_patterns:
+        if fnmatch.fnmatch(filename, pattern):
+            return True
+            
+    return False
+
+def load_patterns_from_files(files):
+    patterns = []
+    encodings = ["utf-8", "cp932", "shift_jis"]
+    
+    for filepath in files:
+        if not os.path.exists(filepath):
+            print(f"Error: Pattern file not found: {filepath}", file=sys.stderr)
+            sys.exit(2)
+            
+        content = None
+        for enc in encodings:
+            try:
+                with open(filepath, "r", encoding=enc) as f:
+                    content = f.readlines()
+                    break
+            except UnicodeDecodeError:
+                continue
+                
+        if content is None:
+            print(f"Error: Could not decode pattern file {filepath}. Please use UTF-8 or Shift_JIS/CP932.", file=sys.stderr)
+            sys.exit(2)
+            
+        for line in content:
+            clean_line = line.rstrip("\r\n")
+            if clean_line:
+                patterns.append(clean_line)
+                
+    return patterns
+
+def determine_files_output_mode():
+    # Determine priority between -l and -L based on argument position
+    l_idx = -1
+    L_idx = -1
+    for idx, arg in enumerate(sys.argv):
+        if arg in ["-l", "--files-with-matches"]:
+            l_idx = idx
+        elif arg in ["-L", "--files-without-match"]:
+            L_idx = idx
+            
+    if l_idx != -1 or L_idx != -1:
+        return "without_match" if L_idx > l_idx else "with_matches"
+    return "normal"
+
+def determine_show_filename(is_multi_file):
+    # Determine priority between -h and -H based on argument position
+    h_idx = -1
+    H_idx = -1
+    for idx, arg in enumerate(sys.argv):
+        if arg in ["-h", "--no-filename"]:
+            h_idx = idx
+        elif arg in ["-H", "--with-filename"]:
+            H_idx = idx
+            
+    if h_idx != -1 or H_idx != -1:
+        return H_idx > h_idx
+        
+    return is_multi_file
+
 def main():
     parser = get_parser()
     args = parser.parse_args()
     
+    # Shift positional arguments if query positional is omitted while -f is specified
+    if args.file and args.path is None:
+        args.path = args.query
+        args.query = None
+
+    if args.path is None:
+        # Re-trigger argparse required positional argument error
+        parser.error("the following arguments are required: path")
+
     # quiet mode redirection
     if args.quiet:
         sys.stdout = open(os.devnull, "w")
         sys.stderr = open(os.devnull, "w")
         
-    patterns = compile_queries(args.query, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+    # Load file patterns and compile queries
+    file_patterns = load_patterns_from_files(args.file)
+    patterns = []
+    if args.query is not None and args.query != "":
+        patterns = compile_queries(args.query, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        
+    if file_patterns:
+        compiled_file_patterns = compile_queries(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        patterns.extend(compiled_file_patterns)
+        
+    if not patterns:
+        if not args.quiet:
+            print("Error: No search query specified. Please provide a query positional argument or use -f/--file.", file=sys.stderr)
+        sys.exit(2)
     
     target_path = args.path
     import glob
@@ -618,29 +757,49 @@ def main():
                 print(f"[Verbose] Skipped unsupported file: {filepath}", file=sys.stderr)
             return False
 
-    has_any_match = False
-    
+    # Pre-collect and expand directories to flat files list
+    files_to_search = []
     for p in matched_paths:
         if os.path.isfile(p):
-            if process_file(p):
-                has_any_match = True
-                if args.quiet:
-                    sys.exit(0)
+            abs_p = os.path.abspath(p)
+            if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude):
+                files_to_search.append(abs_p)
         elif os.path.isdir(p):
+            abs_dir = os.path.abspath(p)
             if args.recursive:
-                for root, _, files in os.walk(p):
+                for root, _, files in os.walk(abs_dir):
                     for file in files:
-                        if process_file(os.path.join(root, file)):
-                            has_any_match = True
-                            if args.quiet:
-                                sys.exit(0)
+                        full_path = os.path.join(root, file)
+                        if not should_exclude(full_path, file, args.exclude):
+                            files_to_search.append(full_path)
             else:
-                for entry in os.scandir(p):
+                for entry in os.scandir(abs_dir):
                     if entry.is_file():
-                        if process_file(entry.path):
-                            has_any_match = True
-                            if args.quiet:
-                                sys.exit(0)
+                        if not should_exclude(entry.path, entry.name, args.exclude):
+                            files_to_search.append(entry.path)
+
+    # Determine multi file and filename show settings
+    is_multi_file = len(files_to_search) > 1
+    args.show_filename = determine_show_filename(is_multi_file)
+    args.files_output_mode = determine_files_output_mode()
+
+    has_any_match = False
+    for fp in files_to_search:
+        matched = process_file(fp)
+        if matched:
+            has_any_match = True
+            
+        if args.quiet:
+            if matched:
+                sys.exit(0)
+            continue
+            
+        if args.files_output_mode == "with_matches":
+            if matched:
+                print(fp)
+        elif args.files_output_mode == "without_match":
+            if not matched:
+                print(fp)
                                 
     if has_any_match:
         sys.exit(0)
