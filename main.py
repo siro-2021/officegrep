@@ -115,11 +115,20 @@ def search_text_file(filepath, patterns, verbose):
                 print(f"[Verbose] Failed to read {filepath}: {e}", file=sys.stderr)
             return
 
+    if verbose and used_encoding:
+        print(f"[Verbose] Decoded {filepath} using {used_encoding}", file=sys.stderr)
+
+    match_count = 0
     for line_num, line in enumerate(content, start=1):
         # strip trailing newline for presentation but keep text for match
         clean_line = line.rstrip("\r\n")
         if any(pat.search(clean_line) for pat in patterns):
             print(f"{filepath}:{line_num}:{clean_line}")
+            match_count += 1
+
+    if verbose and match_count == 0:
+        print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
+
 
 
 def format_value(val):
@@ -237,6 +246,7 @@ def search_excel_file(filepath, patterns, args):
     search_cols = parse_search_columns(args.search_column)
     search_rows = parse_search_rows(args.search_row)
 
+    match_count = 0
     for sheet in wb.worksheets:
         # Generator helper to iterate through matching target cells efficiently
         def get_cells_to_scan(s, s_rows, s_cols):
@@ -263,6 +273,7 @@ def search_excel_file(filepath, patterns, args):
                 continue
             val_str = str(val)
             if any(pat.search(val_str) for pat in patterns):
+                match_count += 1
                 col_letter = get_column_letter(c_idx)
                 cell_ref = f"{col_letter}{r_idx}"
                 
@@ -280,6 +291,9 @@ def search_excel_file(filepath, patterns, args):
                 else:
                     # Default format
                     print(f"{filepath} ({sheet.title}): {cell_ref} -> {val_str}")
+
+    if args.verbose and match_count == 0:
+        print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
 
 
 def main():
@@ -305,6 +319,9 @@ def main():
             search_text_file(filepath, patterns, args.verbose)
         elif ext in [".xlsx", ".xlsm"]:
             search_excel_file(filepath, patterns, args)
+        else:
+            if args.verbose:
+                print(f"[Verbose] Skipped unsupported file: {filepath}", file=sys.stderr)
 
             
     for p in matched_paths:
@@ -319,6 +336,7 @@ def main():
                 for entry in os.scandir(p):
                     if entry.is_file():
                         process_file(entry.path)
+
 
 
 if __name__ == "__main__":
