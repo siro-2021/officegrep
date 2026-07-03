@@ -1,0 +1,16 @@
+[project]
+name = "officegrep"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "configargparse>=1.7",
+    "openpyxl>=3.1.2",
+]
+
+[project.scripts]
+officegrep = "main:main"
+
+[tool.setuptools]
+py-modules = ["main"]
+
+
