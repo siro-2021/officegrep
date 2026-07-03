@@ -29,7 +29,41 @@ def get_parser():
                         help="Output the column containing the match transposed. Takes [start_row],[end_row].")
     parser.add_argument("--output-row", nargs="?", const="", default=None,
                         help="Output the row containing the match. Takes [start_col],[end_col].")
+    parser.add_argument("--search-column", help="Limit search to specified column(s). Can be a single column (e.g. K) or a list (e.g. [C,F,K] or C,F,K).")
+    parser.add_argument("--search-row", help="Limit search to specified row(s). Can be a single row (e.g. 3) or a list (e.g. [3,5,10] or 3,5,10).")
     return parser
+
+def parse_search_columns(col_str):
+    if not col_str:
+        return None
+    if col_str.startswith('[') and col_str.endswith(']'):
+        col_str = col_str[1:-1]
+    cols = set()
+    for c in col_str.split(','):
+        c_stripped = c.strip().upper()
+        if c_stripped:
+            try:
+                cols.add(column_index_from_string(c_stripped))
+            except ValueError:
+                print(f"Error: Invalid column identifier '{c_stripped}' in --search-column", file=sys.stderr)
+                sys.exit(1)
+    return cols
+
+def parse_search_rows(row_str):
+    if not row_str:
+        return None
+    if row_str.startswith('[') and row_str.endswith(']'):
+        row_str = row_str[1:-1]
+    rows = set()
+    for r in row_str.split(','):
+        r_stripped = r.strip()
+        if r_stripped:
+            try:
+                rows.add(int(r_stripped))
+            except ValueError:
+                print(f"Error: Invalid row number '{r_stripped}' in --search-row", file=sys.stderr)
+                sys.exit(1)
+    return rows
 
 def compile_queries(query_str, is_regex, ignore_case):
     # Check if queries are wrapped in brackets (e.g., [gemini,openai])
@@ -199,32 +233,54 @@ def search_excel_file(filepath, patterns, args):
             print(f"Error: Invalid --output-row range '{args.output_row}'. Expected format: [start_col],[end_col] (e.g. C,K)", file=sys.stderr)
             sys.exit(1)
 
+    # Parse search scope limits (column and row filters)
+    search_cols = parse_search_columns(args.search_column)
+    search_rows = parse_search_rows(args.search_row)
+
     for sheet in wb.worksheets:
-        # Scan cells row by row
-        for row_idx, row in enumerate(sheet.iter_rows(values_only=False), start=1):
-            for col_idx, cell in enumerate(row, start=1):
-                val = cell.value
-                if val is None:
-                    continue
-                val_str = str(val)
-                if any(pat.search(val_str) for pat in patterns):
-                    col_letter = get_column_letter(col_idx)
-                    cell_ref = f"{col_letter}{row_idx}"
-                    
-                    # Determine formatting based on arguments
-                    if col_range is not None:
-                        handle_output_column(
-                            sheet, col_idx, row_idx, col_range[0], col_range[1],
-                            filepath, sheet.title, cell_ref, val_str
-                        )
-                    elif row_range is not None:
-                        handle_output_row(
-                            sheet, col_idx, row_idx, row_range[0], row_range[1],
-                            filepath, sheet.title, cell_ref, val_str
-                        )
-                    else:
-                        # Default format
-                        print(f"{filepath} ({sheet.title}): {cell_ref} -> {val_str}")
+        # Generator helper to iterate through matching target cells efficiently
+        def get_cells_to_scan(s, s_rows, s_cols):
+            if s_rows is not None:
+                for r in sorted(s_rows):
+                    if r > s.max_row:
+                        continue
+                    cols = sorted(s_cols) if s_cols is not None else range(1, s.max_column + 1)
+                    for c in cols:
+                        if c > s.max_column:
+                            continue
+                        yield r, c, s.cell(row=r, column=c)
+            else:
+                for r, row in enumerate(s.iter_rows(values_only=False), start=1):
+                    for c, cell in enumerate(row, start=1):
+                        if s_cols is not None and c not in s_cols:
+                            continue
+                        yield r, c, cell
+
+        # Scan target cells
+        for r_idx, c_idx, cell in get_cells_to_scan(sheet, search_rows, search_cols):
+            val = cell.value
+            if val is None:
+                continue
+            val_str = str(val)
+            if any(pat.search(val_str) for pat in patterns):
+                col_letter = get_column_letter(c_idx)
+                cell_ref = f"{col_letter}{r_idx}"
+                
+                # Determine formatting based on arguments
+                if col_range is not None:
+                    handle_output_column(
+                        sheet, c_idx, r_idx, col_range[0], col_range[1],
+                        filepath, sheet.title, cell_ref, val_str
+                    )
+                elif row_range is not None:
+                    handle_output_row(
+                        sheet, c_idx, r_idx, row_range[0], row_range[1],
+                        filepath, sheet.title, cell_ref, val_str
+                    )
+                else:
+                    # Default format
+                    print(f"{filepath} ({sheet.title}): {cell_ref} -> {val_str}")
+
 
 def main():
     parser = get_parser()
