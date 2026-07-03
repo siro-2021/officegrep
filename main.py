@@ -224,8 +224,13 @@ def main():
     pattern = compile_query(args.query, args.regex, args.ignore_case)
     
     target_path = args.path
-    if not os.path.exists(target_path):
-        print(f"Error: Path does not exist: {target_path}", file=sys.stderr)
+    import glob
+    
+    # Expand wildcards (supports recursion if ** is used)
+    matched_paths = glob.glob(target_path, recursive=True)
+    
+    if not matched_paths:
+        print(f"Error: No files or directories matched the path/pattern: {target_path}", file=sys.stderr)
         sys.exit(1)
         
     # Helper to route files by extension
@@ -236,17 +241,19 @@ def main():
         elif ext in [".xlsx", ".xlsm"]:
             search_excel_file(filepath, pattern, args)
             
-    if os.path.isfile(target_path):
-        process_file(target_path)
-    elif os.path.isdir(target_path):
-        if args.recursive:
-            for root, _, files in os.walk(target_path):
-                for file in files:
-                    process_file(os.path.join(root, file))
-        else:
-            for entry in os.scandir(target_path):
-                if entry.is_file():
-                    process_file(entry.path)
+    for p in matched_paths:
+        if os.path.isfile(p):
+            process_file(p)
+        elif os.path.isdir(p):
+            if args.recursive:
+                for root, _, files in os.walk(p):
+                    for file in files:
+                        process_file(os.path.join(root, file))
+            else:
+                for entry in os.scandir(p):
+                    if entry.is_file():
+                        process_file(entry.path)
+
 
 if __name__ == "__main__":
     main()

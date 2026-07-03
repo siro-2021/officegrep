@@ -10,7 +10,10 @@ officegrep
 ## 使い方
 ```commandline
 officegrep 検索文字列 c:\work\dir
+officegrep 検索文字列 *.xlsx
 ```
+※Windows環境の制限に対応するため、プログラム側でパスのワイルドカード展開（Globbing: `*` や `?`）をサポートしています。
+
 
 ## 対応形式
 .md
