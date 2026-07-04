@@ -68,6 +68,10 @@ def get_parser():
                         help="Search only files whose base name matches PATTERN (using glob wildcards like * or ?). Can be specified multiple times.")
     parser.add_argument("--exclude", action="append", default=[],
                         help="Skip files whose base name matches PATTERN (using glob wildcards like * or ?). Can be specified multiple times.")
+    parser.add_argument("--exclude-dir", action="append", default=[],
+                        help="Skip directories matching PATTERN. Can be specified multiple times.")
+    parser.add_argument("--no-default-exclude", action="store_true",
+                        help="Disable default exclusions (VCS/IDE directories and OS/Office metadata files).")
     
     parser.add_argument("--output-column", default=None,
                         help="Output the column containing the match transposed (Excel xlsx/xlsm only). Takes rows (e.g. 5, 5,10, or 5:10).")
@@ -631,21 +635,21 @@ def search_excel_file(filepath, patterns, args):
     return match_count > 0
 
 
-def should_exclude(filepath, filename, exclude_patterns, include_patterns):
-    # Default file name exclusions
-    lower_name = filename.lower()
-    if filename.startswith("~$") or lower_name.endswith(".tmp"):
-        return True
-        
-    if lower_name in [".ds_store", "thumbs.db", "desktop.ini"]:
-        return True
-        
-    # Default directory exclusions (VCS & IDE folders)
-    normalized_path = filepath.replace("\\", "/")
-    path_parts = normalized_path.split("/")
-    if any(part in [".git", ".svn", ".idea", ".zed"] for part in path_parts):
-        return True
-        
+def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False):
+    # Default file name & directory exclusions (VCS & IDE folders)
+    if not no_default_exclude:
+        lower_name = filename.lower()
+        if filename.startswith("~$") or lower_name.endswith(".tmp"):
+            return True
+            
+        if lower_name in [".ds_store", "thumbs.db", "desktop.ini"]:
+            return True
+            
+        normalized_path = filepath.replace("\\", "/")
+        path_parts = normalized_path.split("/")
+        if any(part in [".git", ".svn", ".idea", ".zed"] for part in path_parts):
+            return True
+            
     # User specified exclusions (--exclude)
     for pattern in exclude_patterns:
         if fnmatch.fnmatch(filename, pattern):
@@ -838,24 +842,56 @@ def main():
         for p in matched_paths:
             if os.path.isfile(p):
                 abs_p = os.path.abspath(p)
-                if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude, args.include):
+                if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude, args.include, args.no_default_exclude):
                     files_to_search.append(abs_p)
             elif os.path.isdir(p):
+                # Skip top-level directory if it matches default ignored folders list (unless bypassed)
+                dir_name = os.path.basename(os.path.normpath(p))
+                if not args.no_default_exclude and dir_name in [".git", ".svn", ".idea", ".zed"]:
+                    continue
+                matched_exclude_dir = False
+                for pattern in args.exclude_dir:
+                    if fnmatch.fnmatch(dir_name, pattern):
+                        matched_exclude_dir = True
+                        break
+                if matched_exclude_dir:
+                    continue
+
                 abs_dir = os.path.abspath(p)
                 if args.recursive:
-                    for root, _, files in os.walk(abs_dir):
+                    for root, dirs, files in os.walk(abs_dir):
+                        pruned_dirs = []
+                        for d in dirs:
+                            # 1. Default exclusions (VCS / IDE)
+                            if not args.no_default_exclude and d in [".git", ".svn", ".idea", ".zed"]:
+                                continue
+                            # 2. User specified directory exclusions
+                            matched_exclude = False
+                            for pattern in args.exclude_dir:
+                                if fnmatch.fnmatch(d, pattern):
+                                    matched_exclude = True
+                                    break
+                            if matched_exclude:
+                                continue
+                            pruned_dirs.append(d)
+                        
+                        dirs[:] = pruned_dirs
+                        
                         for file in files:
                             full_path = os.path.join(root, file)
-                            if not should_exclude(full_path, file, args.exclude, args.include):
+                            if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude):
                                 files_to_search.append(full_path)
                 else:
                     for entry in os.scandir(abs_dir):
                         if entry.is_file():
-                            if not should_exclude(entry.path, entry.name, args.exclude, args.include):
+                            if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude):
                                 files_to_search.append(entry.path)
 
     if not files_to_search:
-        sys.exit(2)
+        if has_glob_error:
+            sys.exit(2)
+        else:
+            sys.exit(1)
 
     # Determine multi file and filename show settings
     is_multi_file = len(files_to_search) > 1
@@ -880,6 +916,10 @@ def main():
             if not matched:
                 print(fp)
                                 
+    # If a path resolving/globbing error occurred, exit with status 2
+    if has_glob_error:
+        sys.exit(2)
+
     if has_any_match:
         sys.exit(0)
     else:
