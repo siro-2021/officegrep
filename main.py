@@ -18,12 +18,15 @@ def get_parser():
     parser.add_argument("--help", action="help", help="show this help message and exit")
     parser.add_argument("query", nargs="?", default=None,
                         help="The string or regex pattern to search for. Can specify multiple queries for OR search wrapped in brackets, e.g. '[query1,query2]'.")
-    parser.add_argument("path", help="The file or directory path to search in.")
+    parser.add_argument("path", nargs="+", help="The file or directory paths to search in.")
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
     parser.add_argument("-i", "--ignore-case", action="store_true", help="Ignore case distinctions.")
     parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively.")
-    parser.add_argument("--regex", action="store_true", help="Treat query as a regular expression.")
+    parser.add_argument("--regex", "-E", "--extended-regexp", "-P", "--perl-regexp", action="store_true",
+                        help="Treat query as a regular expression.")
+    parser.add_argument("-F", "--fixed-strings", action="store_true",
+                        help="Interpret PATTERNS as fixed strings, not regular expressions.")
     parser.add_argument("-l", "--files-with-matches", action="store_true", help="Only print the names of files with matching lines/cells.")
     parser.add_argument("-L", "--files-without-match", action="store_true", help="Only print the names of files that contain no matches.")
     parser.add_argument("-v", "--invert-match", action="store_true", help="Invert the sense of matching, to select non-matching lines/cells.")
@@ -34,6 +37,8 @@ def get_parser():
     parser.add_argument("-c", "--count", action="store_true", help="Only print a count of matching lines/cells per file.")
     parser.add_argument("-w", "--word-regexp", action="store_true", help="Force PATTERN to match only whole words.")
     parser.add_argument("-o", "--only-matching", action="store_true", help="Show only the part of a line/cell that matches PATTERN.")
+    parser.add_argument("-n", "--line-number", action="store_true",
+                        help="Prefix each line of output with the 1-based line number (enabled by default).")
     parser.add_argument("--no-location", action="store_true", help="Suppress line numbers in text files, and sheet names/cell references in Excel files.")
     parser.add_argument("--location-only", action="store_true", help="Only print the locations of matches, omitting the contents.")
     parser.add_argument("--no-sheetname", action="store_true", help="Suppress sheet names in Excel output.")
@@ -55,6 +60,12 @@ def get_parser():
                         help="Stop reading a file after NUM matching lines/cells.")
     parser.add_argument("-f", "--file", action="append", default=[],
                         help="Obtain PATTERNS from FILE, one per line. Can be specified multiple times.")
+    parser.add_argument("-e", "--regexp", action="append", default=[], dest="regexp",
+                        help="Use PATTERN as the pattern to search for. Can be specified multiple times for OR search.")
+    parser.add_argument("--regex-e", action="append", default=[], dest="regex_e",
+                        help="Use PATTERN as a regex pattern, regardless of the global --regex flag. Can be specified multiple times.")
+    parser.add_argument("--include", action="append", default=[],
+                        help="Search only files whose base name matches PATTERN (using glob wildcards like * or ?). Can be specified multiple times.")
     parser.add_argument("--exclude", action="append", default=[],
                         help="Skip files whose base name matches PATTERN (using glob wildcards like * or ?). Can be specified multiple times.")
     
@@ -135,7 +146,7 @@ def compile_queries(query_input, is_regex, ignore_case, line_regexp=False, word_
         raw_queries = query_input
     else:
         # Check if queries are wrapped in brackets (e.g., [gemini,openai])
-        if query_input.startswith('[') and query_input.endswith(']'):
+        if not is_regex and query_input.startswith('[') and query_input.endswith(']'):
             raw_queries = query_input[1:-1].split(',')
         else:
             raw_queries = [query_input]
@@ -263,7 +274,7 @@ def search_text_file(filepath, patterns, args):
                 parts = []
                 if args.show_filename:
                     parts.append(filepath)
-                if not args.no_location:
+                if args.show_location:
                     parts.append(str(idx))
                 prefix = sep.join(parts) + sep if parts else ""
                 
@@ -290,7 +301,7 @@ def search_text_file(filepath, patterns, args):
                 parts = []
                 if args.show_filename:
                     parts.append(filepath)
-                if not args.no_location:
+                if args.show_location:
                     parts.append(str(idx))
                 prefix = ":".join(parts) + ":" if parts else ""
                 
@@ -500,7 +511,7 @@ def search_excel_file(filepath, patterns, args):
                                     if c != c_idx:
                                         target_cols.add(c)
                             
-                            if args.no_location:
+                            if not args.show_location:
                                 prefix = f"{filepath}: " if args.show_filename else ""
                                 if args.location_only:
                                     print(prefix.rstrip(": "))
@@ -572,7 +583,7 @@ def search_excel_file(filepath, patterns, args):
                                 if c != c_idx:
                                     target_cols.add(c)
                         
-                        if args.no_location:
+                        if not args.show_location:
                             prefix = f"{filepath}: " if args.show_filename else ""
                             if args.location_only:
                                 print(prefix.rstrip(": "))
@@ -620,7 +631,7 @@ def search_excel_file(filepath, patterns, args):
     return match_count > 0
 
 
-def should_exclude(filepath, filename, exclude_patterns):
+def should_exclude(filepath, filename, exclude_patterns, include_patterns):
     # Default file name exclusions
     lower_name = filename.lower()
     if filename.startswith("~$") or lower_name.endswith(".tmp"):
@@ -635,9 +646,19 @@ def should_exclude(filepath, filename, exclude_patterns):
     if any(part in [".git", ".svn", ".idea", ".zed"] for part in path_parts):
         return True
         
-    # User specified exclusions
+    # User specified exclusions (--exclude)
     for pattern in exclude_patterns:
         if fnmatch.fnmatch(filename, pattern):
+            return True
+            
+    # User specified inclusions (--include)
+    if include_patterns:
+        matched_include = False
+        for pattern in include_patterns:
+            if fnmatch.fnmatch(filename, pattern):
+                matched_include = True
+                break
+        if not matched_include:
             return True
             
     return False
@@ -685,6 +706,44 @@ def determine_files_output_mode():
         return "without_match" if L_idx > l_idx else "with_matches"
     return "normal"
 
+def determine_is_regex(args):
+    # Determine global matching mode based on last wins priority
+    regex_flags = ["-E", "--extended-regexp", "-P", "--perl-regexp", "--regex"]
+    fixed_flags = ["-F", "--fixed-strings"]
+    
+    last_regex_idx = -1
+    last_fixed_idx = -1
+    
+    for idx, arg in enumerate(sys.argv):
+        if arg in regex_flags:
+            last_regex_idx = idx
+        elif arg in fixed_flags:
+            last_fixed_idx = idx
+            
+    if last_regex_idx == -1 and last_fixed_idx == -1:
+        return args.regex
+        
+    return last_regex_idx > last_fixed_idx
+
+def determine_show_location(args):
+    # Determine priority between -n and --no-location based on argument position
+    location_flags = ["-n", "--line-number"]
+    no_location_flags = ["--no-location"]
+    
+    last_location_idx = -1
+    last_no_location_idx = -1
+    
+    for idx, arg in enumerate(sys.argv):
+        if arg in location_flags:
+            last_location_idx = idx
+        elif arg in no_location_flags:
+            last_no_location_idx = idx
+            
+    if last_location_idx == -1 and last_no_location_idx == -1:
+        return not args.no_location
+        
+    return last_location_idx > last_no_location_idx
+
 def determine_show_filename(is_multi_file):
     # Determine priority between -h and -H based on argument position
     h_idx = -1
@@ -704,14 +763,24 @@ def main():
     parser = get_parser()
     args = parser.parse_args()
     
-    # Shift positional arguments if query positional is omitted while -f is specified
-    if args.file and args.path is None:
-        args.path = args.query
+    # Shift positional arguments if query positional is omitted while -f, -e, or --regex-e is specified.
+    # When multiple paths are provided with nargs="+", the first path gets bound to args.query.
+    # We insert it back to the beginning of args.path list.
+    if (args.file or args.regexp or args.regex_e) and args.query is not None:
+        args.path.insert(0, args.query)
         args.query = None
+
+    # Resolve global matching mode (regex vs fixed strings) using last-wins priority
+    args.regex = determine_is_regex(args)
+    # Resolve global location display mode using last-wins priority
+    args.show_location = determine_show_location(args)
 
     if args.path is None:
         # Re-trigger argparse required positional argument error
         parser.error("the following arguments are required: path")
+
+    if args.query is None and not args.regexp and not args.regex_e and not args.file:
+        parser.error("PATTERN is required when -e/--regexp, --regex-e, and -f/--file are not specified.")
 
     # quiet mode redirection
     if args.quiet:
@@ -724,27 +793,22 @@ def main():
     if args.query is not None and args.query != "":
         patterns = compile_queries(args.query, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
         
+    if args.regexp:
+        compiled_regexp = compile_queries(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        patterns.extend(compiled_regexp)
+
+    if args.regex_e:
+        compiled_regex_e = compile_queries(args.regex_e, True, args.ignore_case, args.line_regexp, args.word_regexp)
+        patterns.extend(compiled_regex_e)
+
     if file_patterns:
         compiled_file_patterns = compile_queries(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
         patterns.extend(compiled_file_patterns)
         
     if not patterns:
         if not args.quiet:
-            print("Error: No search query specified. Please provide a query positional argument or use -f/--file.", file=sys.stderr)
+            print("Error: No search query specified. Please provide a query, -e/--regexp, --regex-e, or -f/--file.", file=sys.stderr)
         sys.exit(2)
-    
-    target_path = args.path
-    import glob
-    
-    # Expand wildcards (supports recursion if ** is used)
-    matched_paths = glob.glob(target_path, recursive=True)
-    
-    if not matched_paths:
-        # Exit with status 2 if path match failed (Error)
-        if not args.quiet:
-            print(f"Error: No files or directories matched the path/pattern: {target_path}", file=sys.stderr)
-        sys.exit(2)
-        
     # Helper to route files by extension
     def process_file(filepath):
         _, ext = os.path.splitext(filepath.lower())
@@ -757,26 +821,41 @@ def main():
                 print(f"[Verbose] Skipped unsupported file: {filepath}", file=sys.stderr)
             return False
 
-    # Pre-collect and expand directories to flat files list
+    # Pre-collect and expand directories to flat files list from multiple target paths
     files_to_search = []
-    for p in matched_paths:
-        if os.path.isfile(p):
-            abs_p = os.path.abspath(p)
-            if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude):
-                files_to_search.append(abs_p)
-        elif os.path.isdir(p):
-            abs_dir = os.path.abspath(p)
-            if args.recursive:
-                for root, _, files in os.walk(abs_dir):
-                    for file in files:
-                        full_path = os.path.join(root, file)
-                        if not should_exclude(full_path, file, args.exclude):
-                            files_to_search.append(full_path)
-            else:
-                for entry in os.scandir(abs_dir):
-                    if entry.is_file():
-                        if not should_exclude(entry.path, entry.name, args.exclude):
-                            files_to_search.append(entry.path)
+    has_glob_error = False
+    import glob
+    for path_entry in args.path:
+        # Expand wildcards (supports recursion if ** is used)
+        matched_paths = glob.glob(path_entry, recursive=True)
+        
+        if not matched_paths:
+            if not args.quiet:
+                print(f"Error: No files or directories matched the path/pattern: {path_entry}", file=sys.stderr)
+            has_glob_error = True
+            continue
+            
+        for p in matched_paths:
+            if os.path.isfile(p):
+                abs_p = os.path.abspath(p)
+                if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude, args.include):
+                    files_to_search.append(abs_p)
+            elif os.path.isdir(p):
+                abs_dir = os.path.abspath(p)
+                if args.recursive:
+                    for root, _, files in os.walk(abs_dir):
+                        for file in files:
+                            full_path = os.path.join(root, file)
+                            if not should_exclude(full_path, file, args.exclude, args.include):
+                                files_to_search.append(full_path)
+                else:
+                    for entry in os.scandir(abs_dir):
+                        if entry.is_file():
+                            if not should_exclude(entry.path, entry.name, args.exclude, args.include):
+                                files_to_search.append(entry.path)
+
+    if not files_to_search:
+        sys.exit(2)
 
     # Determine multi file and filename show settings
     is_multi_file = len(files_to_search) > 1
