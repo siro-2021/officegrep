@@ -3,79 +3,79 @@
 [![Python Version](https://img.shields.io/badge/python-%3E%3D%203.11-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-`officegrep` は、テキストファイルだけでなく、Excelファイル（`.xlsx`, `.xlsm`）も通常の `grep` コマンドのように軽量・正確、かつ位置情報（行番号やシート名・セル座標）付きで高速に検索できるCLIツールです。
+`officegrep` is a lightweight, accurate, grep-like CLI tool that searches both text files and Excel files (`.xlsx`, `.xlsm`) with location details (such as line numbers, sheet names, and cell coordinates). 
 
-Windows環境のターミナル（PowerShell / コマンドプロンプト）での利用に最適化されており、Windows標準では展開されないワイルドカードの自動展開（Globbing）なども強力にサポートしています。
-
----
-
-## 主な特徴
-
-- **多様なフォーマットに対応**:
-  - テキスト系: `.txt`, `.md`, `.csv`, `.tsv`
-  - Excel系: `.xlsx`, `.xlsm`（セルの計算結果である「評価値」を検索。数式自体は除外）
-- **詳細な位置情報の出力**:
-  - テキストファイルでは **行番号** を表示。
-  - Excelファイルでは **「シート名」** および **「セル位置（列アルファベット＋行番号）」**（例: `Sheet1: K3`）を明示。
-- **Grepライクな強力なオプション群**:
-  - 再帰検索 (`-r`), 大文字小文字の無視 (`-i`), 正規表現 (`-E` / `-P` / `--regex`), マッチ箇所のみ出力 (`-o`), ヒットファイル名のみ (`-l` / `-L`), 除外設定 (`--exclude` / `--exclude-dir`) など、標準的な grep に準拠。
-- **ブラケットによる複数クエリのOR検索**:
-  - 検索クエリを `[クエリ1,クエリ2]` のように指定することで、いずれかにマッチするものを一括検索可能（正規表現モードを除く）。
-- **Excel専用の高度なレイアウト抽出オプション**:
-  - 特定の行・列のみを検索対象とする制限機能 (`--search-row`, `--search-column`)。
-  - ヒットしたセルに関連する別行・列のデータを転置・抽出して周囲の文脈と共に表示する機能 (`--output-row`, `--output-column`)。
+It is optimized for Windows terminals (PowerShell / Command Prompt) and supports features like automatic wildcard expansion (Globbing) natively.
 
 ---
 
-## インストール方法
+## Key Features
 
-### 推奨: `uv` を使用する場合
+- **Multi-format Support**:
+  - Text-based: `.txt`, `.md`, `.csv`, `.tsv`
+  - Excel-based: `.xlsx`, `.xlsm` (searches evaluated cell values/results; raw formulas are excluded).
+- **Detailed Location Output**:
+  - Displays **line numbers** for text files.
+  - Displays **sheet names** and **cell coordinates** (e.g., `Sheet1: K3`) for Excel files.
+- **Grep-like Options**:
+  - Built-in support for recursive search (`-r`), case insensitivity (`-i`), regular expressions (`-E`/`-P`/`--regex`), displaying only the matching part (`-o`), files-with-matches/without-match (`-l`/`-L`), exclusions (`--exclude`/`--exclude-dir`), and more.
+- **OR Search with Bracket Expansion**:
+  - Wrap multiple search queries in brackets like `[query1,query2]` to search for any match (not supported in regex mode).
+- **Advanced Excel Context & Extraction Options**:
+  - Restrict the search scope to specific rows/columns (`--search-row`, `--search-column`).
+  - Output associated row/column context values transposed alongside the match (`--output-row`, `--output-column`).
 
-本プロジェクトは `uv` を用いてパッケージ管理が行われています。
+---
 
-1. リポジトリをクローンまたはダウンロードします。
-2. プロジェクトのルートディレクトリで以下を実行してインストールします：
+## Installation
+
+### Recommended: Using `uv`
+
+This project uses `uv` for dependency management.
+
+1. Clone or download this repository.
+2. In the project root directory, run:
    ```bash
    uv pip install -e .
    ```
 
-### 通常の `pip` を使用する場合
+### Using standard `pip`
 
-Python 3.11 以上がインストールされている環境で、以下を実行します：
+Make sure Python 3.11+ is installed, then run:
 
 ```bash
 pip install .
 ```
 
-インストールが完了すると、コマンドラインから `officegrep` コマンドが直接利用可能になります。
+Once installed, the `officegrep` command will be globally available in your terminal.
 
 ---
 
-## 基本的な使い方
+## Basic Usage
 
-### 1. 基本的なテキスト検索
+### 1. Basic Text Search
 
 ```bash
-# 特定のファイルから検索文字列を検索
-officegrep "検索キーワード" memo.txt
+# Search for a keyword in a specific file
+officegrep "keyword" memo.txt
 
-# フォルダ内のすべてのテキスト・Excelファイルを再帰的に検索
-officegrep -r "エラーコード" ./logs/
+# Recursively search all text and Excel files in a folder
+officegrep -r "error_code" ./logs/
 
-# 大文字小文字を区別せずに検索
+# Case-insensitive search
 officegrep -i "python" main.py
 ```
 
-### 2. 複数キーワードのOR検索 (ブラケット展開)
+### 2. OR Search with Bracket Expansion
 
 ```bash
-# "apple" または "orange" または "banana" にマッチするものを検索
+# Search for "apple" OR "orange" OR "banana"
 officegrep "[apple,orange,banana]" fruit_list.xlsx
 ```
 
-### 3. ワイルドカードを用いた検索
+### 3. Wildcard Path Search (Globbing)
 
-WindowsのコマンドプロンプトやPowerShell等でワイルドカードがシェル展開されない場合でも、`officegrep` 内部で自動的に展開（Globbing）を行います。
+`officegrep` expands wildcards internally, making it work seamlessly even on Windows terminals that do not automatically expand wildcards.
 
 ```bash
 officegrep "TODO" *.txt *.xlsx
@@ -83,125 +83,125 @@ officegrep "TODO" *.txt *.xlsx
 
 ---
 
-## Excel専用の高度な使い方
+## Advanced Excel Features
 
-Excelファイル（`.xlsx`, `.xlsm`）を検索する際、`officegrep` は真価を発揮します。単にヒットしたセルを表示するだけでなく、前後のコンテキストや特定行・列のデータを同時に表示することができます。
+`officegrep` shines when searching through Excel spreadsheets (`.xlsx`, `.xlsm`). In addition to identifying target cells, it can extract surrounding row/column contexts.
 
-### 1. マッチしたセルの前後・左右のコンテキスト表示
+### 1. Display Row and Column Contexts
 
 ```bash
-# ヒットしたセルの前後2行（上下）も合わせて表示
-officegrep "売上目標" -C 2 sales_report.xlsx
+# Print 2 rows of context above and below the matched cell
+officegrep "Target" -C 2 sales_report.xlsx
 
-# ヒットしたセルの左右1列も合わせて表示
-officegrep "合計" --col-context 1 sales_report.xlsx
+# Print 1 column of context to the left and right of the matched cell
+officegrep "Total" --col-context 1 sales_report.xlsx
 ```
 
-### 2. `--output-row` (行データ表示) / `--output-column` (列データ表示)
+### 2. Output Specific Row/Column Values (`--output-row` & `--output-column`)
 
-ヒットしたセルが存在する行（または列）について、指定した他の列（または行）の値を同時に並べて表示します。
+Allows you to display values from specific columns (or rows) in the same row (or column) as the matched cell.
 
 ```bash
-# "鈴木" がヒットした行の、C列とK列のデータも同時に表示
-officegrep "鈴木" --output-row "C,K" employee_list.xlsx
-# 出力例:
-# employee_list.xlsx (Sheet1): Row 3 (C): [営業部] | F3 -> 鈴木 | Row 3 (K): [東京本社]
+# Show columns C and K for the row where "Smith" was found
+officegrep "Smith" --output-row "C,K" employee_list.xlsx
+# Example output:
+# employee_list.xlsx (Sheet1): Row 3 (C): [Sales] | F3 -> Smith | Row 3 (K): [Tokyo HQ]
 ```
 
 ```bash
-# "商品A" がヒットした列の、5行目と10行目のデータも同時に表示
-officegrep "商品A" --output-column "5:10" sales.xlsx
+# Show rows 5 to 10 for the column where "Product A" was found
+officegrep "Product A" --output-column "5:10" sales.xlsx
 ```
 
-### 3. 検索範囲の制限
+### 3. Restrict Search Scope
 
-特定の行や列のみを検索したい場合に指定します。
+Limit the search scan to specific ranges in your sheet.
 
 ```bash
-# C列からK列の間のみを検索対象とする
-officegrep "目標値" --search-column "C:K" budget.xlsx
+# Only search in columns C through K
+officegrep "Goal" --search-column "C:K" budget.xlsx
 
-# 3行目と5行目のみを検索対象とする
-officegrep "確定" --search-row "3,5" status.xlsx
+# Only search in rows 3 and 5
+officegrep "Confirmed" --search-row "3,5" status.xlsx
 ```
 
 ---
 
-## コマンドラインオプション一覧
+## Command Line Options
 
-| オプション | 短縮形 | 説明 |
+| Option | Short | Description |
 | :--- | :--- | :--- |
-| **一般オプション** | | |
-| `--help` | | ヘルプメッセージを表示して終了します。 |
-| `--version` | | バージョン情報を表示して終了します。 |
-| `--verbose` | | 実行プロセスの詳細情報を標準エラー出力に出力します（エンコーディングやスキップ情報など）。 |
-| `-i` | `--ignore-case` | 大文字と小文字の区別を無視します。 |
-| `-r` | `--recursive` | ディレクトリを再帰的に検索します。 |
-| `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | クエリを正規表現として扱います。 |
-| `-F` | `--fixed-strings` | クエリを固定文字列（リテラル）として解釈します（デフォルト、正規表現指定より後勝ち）。 |
-| `-l` | `--files-with-matches` | マッチした行・セルを含むファイルの名前のみ出力します。 |
-| `-L` | `--files-without-match` | マッチする行・セルが含まれないファイルの名前のみ出力します。 |
-| `-v` | `--invert-match` | マッチしない行またはセルのみを出力します（検索条件の反転）。 |
-| `-x` | `--line-regexp` | 行全体またはセルの値全体が完全に一致するもののみマッチとみなします。 |
-| `-w` | `--word-regexp` | 単語全体が一致するもののみマッチとみなします。 |
-| `-o` | `--only-matching` | マッチした部分文字列そのもののみを出力します。 |
-| `-c` | `--count` | マッチした件数（テキストは行数、Excelはセル数）のみを出力します。 |
-| `-n` | `--line-number` | 行番号やExcelのシート名・セル位置をプレフィックスとして表示します（デフォルトで有効）。 |
-| `--no-location` | | 出力プレフィックスから行番号やExcelの位置情報を除外します。 |
-| `--location-only` | | 内容を表示せず、マッチした位置情報のみを出力します。 |
-| `-h` | `--no-filename` | 出力からファイル名プレフィックスを常に除外します。 |
-| `-H` | `--with-filename` | 出力にファイル名プレフィックスを常に表示します（複数ファイル検索時はデフォルト）。 |
-| `-q` | `--quiet` / `--silent` | 静粛モード。標準出力・エラー出力を一切行わず、終了コードのみで結果を伝えます。 |
-| `-m NUM` | `--max-count=NUM` | 1ファイルあたりに抽出するマッチ件数の上限を指定します。 |
-| `-f FILE` | `--file=FILE` | 検索パターンを指定したファイルから1行ずつ読み込みます（複数指定時はOR検索）。 |
-| `-e PATTERN` | `--regexp=PATTERN` | 検索パターンを指定します。複数指定時はOR検索になります。 |
-| `--regex-e=PATTERN` | | 全体の検索モードに関わらず、指定されたパターンを常に正規表現として扱います。 |
-| `--include=PAT` | | 指定したワイルドカードパターンに一致するファイル名のみを検索対象とします。 |
-| `--exclude=PAT` | | 指定したワイルドカードパターンに一致するファイルを検索から除外します。 |
-| `--exclude-dir=DIR` | | 再帰検索時、指定したパターンに一致するフォルダを除外します。 |
-| `--no-default-exclude`| | `.git` などの各種設定フォルダや、Office一時ファイル (`~$*`) の自動除外ルールを無効化します。 |
-| `-B NUM` | `--before-context` | マッチした行/セルの前（上）の NUM 行を出力します。 |
-| `-A NUM` | `--after-context` | マッチした行/セルの後（下）の NUM 行を出力します。 |
-| `-C NUM` | `--context` | マッチした行/セルの前後（上下）の NUM 行を出力します。 |
-| **Excel (xlsx/xlsm) 専用** | | |
-| `--no-sheetname` | | 出力プレフィックスからExcelのシート名を除外します。 |
-| `--before-col=NUM` | | マッチしたセルの左側の NUM 列をコンテキストとして出力します。 |
-| `--after-col=NUM` | | マッチしたセルの右側の NUM 列をコンテキストとして出力します。 |
-| `--col-context=NUM` | | マッチしたセルの左右の NUM 列をコンテキストとして出力します。 |
-| `--search-column=COLS`| | 検索対象とする列を制限します（例: `C`, `C,K`, `C:K`）。 |
-| `--search-row=ROWS` | | 検索対象とする行を制限します（例: `5`, `5,10`, `5:10`）。 |
-| `--output-column=ROWS`| | ヒットしたセルがある列の指定行の値を転置して同時に表示します（例: `5`, `5:10`）。 |
-| `--output-row=COLS` | | ヒットしたセルがある行の指定列の値を同時に表示します（例: `C`, `C:K`）。 |
+| **General Options** | | |
+| `--help` | | Show this help message and exit. |
+| `--version` | | Show program's version number and exit. |
+| `--verbose` | | Display verbose run execution details (encoding info, skipped files, etc.) to stderr. |
+| `-i` | `--ignore-case` | Ignore case distinctions. |
+| `-r` | `--recursive` | Search directories recursively. |
+| `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat query as a regular expression. |
+| `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
+| `-l` | `--files-with-matches` | Only print the names of files with matching lines/cells. |
+| `-L` | `--files-without-match` | Only print the names of files that contain no matches. |
+| `-v` | `--invert-match` | Invert the sense of matching to select non-matching lines/cells. |
+| `-x` | `--line-regexp` | Force pattern to match only whole lines/cell values. |
+| `-w` | `--word-regexp` | Force pattern to match only whole words. |
+| `-o` | `--only-matching` | Show only the part of a line/cell that matches the pattern. |
+| `-c` | `--count` | Only print a count of matching lines/cells per file. |
+| `-n` | `--line-number` | Prefix each line of output with location details (default). |
+| `--no-location` | | Suppress line numbers in text files, and sheet names/cell references in Excel files. |
+| `--location-only` | | Only print the locations of matches, omitting the contents. |
+| `-h` | `--no-filename` | Suppress the prefixing of file names on output. |
+| `-H` | `--with-filename` | Print the file name for each match (default when searching multiple files). |
+| `-q` | `--quiet` / `--silent` | Quiet mode. Do not write to stdout/stderr. Exit with code 0 if a match is found. |
+| `-m NUM` | `--max-count=NUM` | Stop reading a file after NUM matching lines/cells. |
+| `-f FILE` | `--file=FILE` | Obtain search patterns from FILE, one per line (multiple allowed, OR search). |
+| `-e PATTERN` | `--regexp=PATTERN` | Specify a search pattern (multiple allowed, OR search). |
+| `--regex-e=PATTERN` | | Interpret this pattern as regex, regardless of the global `--regex` flag. |
+| `--include=PAT` | | Search only files whose base name matches PAT (supports wildcards `*`, `?`). |
+| `--exclude=PAT` | | Skip files whose base name matches PAT (supports wildcards `*`, `?`). |
+| `--exclude-dir=DIR` | | Skip directories matching DIR. |
+| `--no-default-exclude`| | Disable default exclusions (VCS/IDE directories and OS/Office metadata files). |
+| `-B NUM` | `--before-context` | Print NUM lines/rows of leading context before matching lines/cells. |
+| `-A NUM` | `--after-context` | Print NUM lines/rows of trailing context after matching lines/cells. |
+| `-C NUM` | `--context` | Print NUM lines/rows of output context. |
+| **Excel Options** | | |
+| `--no-sheetname` | | Suppress sheet names in Excel output. |
+| `--before-col=NUM` | | Print NUM columns of leading context to the left of matching cells. |
+| `--after-col=NUM` | | Print NUM columns of trailing context to the right of matching cells. |
+| `--col-context=NUM` | | Print NUM columns of output context to the left and right of matching cells. |
+| `--search-column=COLS`| | Limit search to specified column(s) (e.g., `C`, `C,K`, or `C:K`). |
+| `--search-row=ROWS` | | Limit search to specified row(s) (e.g., `5`, `5,10`, or `5:10`). |
+| `--output-column=ROWS`| | Output the column containing the match transposed (e.g., `5`, `5:10`). |
+| `--output-row=COLS` | | Output the row containing the match (e.g., `C`, `C:K`). |
 
 ---
 
-## デフォルトの自動除外ルール
+## Default Exclusions
 
-`--no-default-exclude` オプションを指定しない限り、以下のファイルやフォルダは自動的に検索対象から除外されます。
+Unless `--no-default-exclude` is specified, the following files and directories are automatically excluded from the search:
 
-- **メタデータ・一時ファイル**:
-  - `~$*` (Officeの一時保存ファイル)
+- **Metadata and Temporary Files**:
+  - `~$*` (Office temporary/owner files)
   - `*.tmp`
   - `.DS_Store`
   - `Thumbs.db`
   - `desktop.ini`
-- **開発用・設定フォルダ**:
+- **Version Control & IDE Settings**:
   - `.git`, `.svn`, `.idea`, `.zed`
 
 ---
 
-## 終了コード (Exit Status)
+## Exit Status
 
-| コード | 意味 |
+| Exit Code | Meaning |
 | :--- | :--- |
-| **`0`** | 検索対象からマッチした行またはセルが1つ以上見つかった場合。 |
-| **`1`** | マッチする箇所が1つも見つからなかった場合。 |
-| **`2`** | 引数の不正、正規表現の構文エラー、あるいは指定したファイル/ディレクトリの読み込み・存在エラーが発生した場合。 |
+| **`0`** | One or more matching lines or cells were found. |
+| **`1`** | No matching lines or cells were found. |
+| **`2`** | An error occurred (e.g., syntax errors, invalid regular expressions, or missing files). |
 
-※`-q` / `--quiet` が指定されている場合は、最初のマッチを見つけた時点で即座に `0` で終了します。
+*Note: In quiet mode (`-q`/`--quiet`), the command exits with code `0` immediately upon finding the first match.*
 
 ---
 
-## ライセンス
+## License
 
-MIT License (詳細はLICENSEファイル等を参照してください)
+MIT License (See LICENSE file or repository details for more information).
