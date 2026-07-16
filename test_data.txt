@@ -1,5 +1,0 @@
-Line 1: Hello World
-Line 2: This is a test file for officegrep.
-Line 3: officegrep should find this line easily.
-Line 4: Case sensitivity check: OFFICEGREP in uppercase.
-Line 5: Regex check: numbers 12345.
