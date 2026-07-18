@@ -1,12 +1,60 @@
+#!/usr/bin/env python3
 import os
 import sys
 import re
 import fnmatch
+from pathlib import PurePath
 import configargparse
 import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
 
 VERSION = "0.1.0"
+
+class Colors:
+    MATCH = "\033[1;31m"      # Bold Red
+    FILENAME = "\033[35m"     # Magenta
+    LOCATION = "\033[32m"     # Green
+    SEPARATOR = "\033[36m"    # Cyan
+    RESET = "\033[0m"
+
+def should_use_color(color_arg):
+    if color_arg == "never":
+        return False
+    if color_arg == "always":
+        return True
+    if os.environ.get("NO_COLOR"):
+        return False
+    return sys.stdout.isatty()
+
+def colorize(text, color_code, use_color):
+    if not use_color or not text:
+        return text
+    return f"{color_code}{text}{Colors.RESET}"
+
+def highlight_matches(line, patterns, use_color):
+    if not use_color or not patterns:
+        return line
+    ranges = []
+    for pat in patterns:
+        for m in pat.finditer(line):
+            ranges.append((m.start(), m.end()))
+    if not ranges:
+        return line
+    ranges.sort(key=lambda r: r[0])
+    merged = []
+    for start, end in ranges:
+        if not merged or start > merged[-1][1]:
+            merged.append([start, end])
+        else:
+            merged[-1][1] = max(merged[-1][1], end)
+    result = []
+    last_idx = 0
+    for start, end in merged:
+        result.append(line[last_idx:start])
+        result.append(colorize(line[start:end], Colors.MATCH, True))
+        last_idx = end
+    result.append(line[last_idx:])
+    return "".join(result)
 
 def get_parser():
     parser = configargparse.ArgumentParser(
@@ -42,6 +90,9 @@ def get_parser():
     parser.add_argument("--no-location", action="store_true", help="Suppress line numbers in text files, and sheet names/cell references in Excel files.")
     parser.add_argument("--location-only", action="store_true", help="Only print the locations of matches, omitting the contents.")
     parser.add_argument("--no-sheetname", action="store_true", help="Suppress sheet names in Excel output.")
+    parser.add_argument("--color", "--colour", choices=["always", "never", "auto"], default="auto",
+                        nargs="?", const="always",
+                        help="Use markers to highlight the matching strings, file names, and line numbers; WHEN is 'always', 'never', or 'auto'.")
     parser.add_argument("-B", "--before-context", "--before-row", type=int, default=0,
                         help="Print NUM lines/rows of leading context before matching lines/cells.")
     parser.add_argument("-A", "--after-context", "--after-row", type=int, default=0,
@@ -149,7 +200,6 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
     if isinstance(pattern_input, list):
         raw_patterns = pattern_input
     else:
-        # Check if patterns are wrapped in brackets (e.g., [gemini,openai])
         if not is_regex and pattern_input.startswith('[') and pattern_input.endswith(']'):
             raw_patterns = pattern_input[1:-1].split(',')
         else:
@@ -183,7 +233,7 @@ def search_text_file(filepath, patterns, args):
     if args.verbose:
         print(f"[Verbose] Searching text file: {filepath}", file=sys.stderr)
         
-    encodings = ["utf-8", "cp932", "shift_jis"]
+    encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
     content = None
     used_encoding = None
     
@@ -197,7 +247,6 @@ def search_text_file(filepath, patterns, args):
             continue
             
     if content is None:
-        # Fallback to ignore errors if none of the encodings worked
         try:
             with open(filepath, "r", encoding="utf-8", errors="replace") as f:
                 content = f.readlines()
@@ -241,7 +290,6 @@ def search_text_file(filepath, patterns, args):
                 line_matches[line_num] = True
                 match_count += 1
                 
-        # Terminate scan early if max-count limit is reached
         if args.max_count > 0 and len(matched_indices) >= args.max_count:
             break
 
@@ -251,6 +299,10 @@ def search_text_file(filepath, patterns, args):
     if not args.count and args.files_output_mode == "normal":
         before_ctx = max(args.before_context, args.context)
         after_ctx = max(args.after_context, args.context)
+        
+        filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+        sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
+        sep_dash = colorize("-", Colors.SEPARATOR, args.use_color)
         
         if before_ctx > 0 or after_ctx > 0:
             to_print = {}
@@ -269,31 +321,33 @@ def search_text_file(filepath, patterns, args):
             sorted_indices = sorted(to_print.keys())
             for idx in sorted_indices:
                 if last_printed > 0 and idx > last_printed + 1:
-                    print("--")
+                    print(colorize("--", Colors.SEPARATOR, args.use_color))
                     
                 is_match_line = to_print[idx]
                 clean_line = content[idx - 1].rstrip("\r\n")
                 
-                sep = ":" if is_match_line else "-"
+                sep = sep_colon if is_match_line else sep_dash
                 parts = []
                 if args.show_filename:
-                    parts.append(filepath)
+                    parts.append(filepath_colored)
                 if args.show_location:
-                    parts.append(str(idx))
+                    parts.append(colorize(str(idx), Colors.LOCATION, args.use_color))
                 prefix = sep.join(parts) + sep if parts else ""
                 
                 if is_match_line:
                     if args.only_matching:
                         for matched_text in line_matches[idx]:
+                            matched_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                             if args.location_only:
                                 print(prefix.rstrip(":-"))
                             else:
-                                print(f"{prefix}{matched_text}")
+                                print(f"{prefix}{matched_colored}")
                     else:
+                        line_disp = highlight_matches(clean_line, patterns, args.use_color)
                         if args.location_only:
                             print(prefix.rstrip(":-"))
                         else:
-                            print(f"{prefix}{clean_line}")
+                            print(f"{prefix}{line_disp}")
                 else:
                     if args.location_only:
                         print(prefix.rstrip(":-"))
@@ -304,40 +358,42 @@ def search_text_file(filepath, patterns, args):
             for idx in matched_indices:
                 parts = []
                 if args.show_filename:
-                    parts.append(filepath)
+                    parts.append(filepath_colored)
                 if args.show_location:
-                    parts.append(str(idx))
-                prefix = ":".join(parts) + ":" if parts else ""
+                    parts.append(colorize(str(idx), Colors.LOCATION, args.use_color))
+                prefix = sep_colon.join(parts) + sep_colon if parts else ""
                 
                 if args.only_matching:
                     for matched_text in line_matches[idx]:
+                        matched_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                         if args.location_only:
                             print(prefix.rstrip(":"))
                         else:
-                            print(f"{prefix}{matched_text}")
+                            print(f"{prefix}{matched_colored}")
                 else:
                     clean_line = content[idx - 1].rstrip("\r\n")
+                    line_disp = highlight_matches(clean_line, patterns, args.use_color)
                     if args.location_only:
                         print(prefix.rstrip(":"))
                     else:
-                        print(f"{prefix}{clean_line}")
+                        print(f"{prefix}{line_disp}")
 
     limit_reached = args.max_count > 0 and len(matched_indices) >= args.max_count
     if args.count and limit_reached and args.verbose:
         print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
 
     if args.count:
+        filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+        sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
         if not args.show_filename:
             print(f"{match_count}")
         else:
-            print(f"{filepath}:{match_count}")
+            print(f"{filepath_colored}{sep_colon}{match_count}")
 
     if args.verbose and match_count == 0:
         print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
 
     return match_count > 0
-
-
 
 def format_value(val):
     return str(val) if val is not None else ""
@@ -345,7 +401,7 @@ def format_value(val):
 def format_range_values(vals):
     return ", ".join(format_value(v) for v in vals)
 
-def handle_output_column(sheet, col_idx, hit_row_idx, output_rows, filepath, sheet_name, cell_ref, hit_val, args):
+def handle_output_column(sheet, col_idx, hit_row_idx, output_rows, filepath, sheet_name, cell_ref, hit_val, patterns, args):
     col_letter = get_column_letter(col_idx)
     sorted_rows = sorted(list(output_rows))
     
@@ -369,14 +425,17 @@ def handle_output_column(sheet, col_idx, hit_row_idx, output_rows, filepath, she
         
     parts = []
     if args.show_filename:
-        parts.append(filepath)
+        parts.append(colorize(filepath, Colors.FILENAME, args.use_color))
     if not args.no_sheetname:
-        parts.append(f"({sheet_name})")
+        parts.append(colorize(f"({sheet_name})", Colors.LOCATION, args.use_color))
     
-    prefix = " ".join(parts) + ": " if parts else ""
-    print(f"{prefix}{left_part}{cell_ref} -> {hit_val}{right_part}")
+    sep_colon_space = colorize(": ", Colors.SEPARATOR, args.use_color)
+    prefix = " ".join(parts) + sep_colon_space if parts else ""
+    cell_ref_colored = colorize(cell_ref, Colors.LOCATION, args.use_color)
+    hit_val_colored = highlight_matches(hit_val, patterns, args.use_color) if not args.only_matching else colorize(hit_val, Colors.MATCH, args.use_color)
+    print(f"{prefix}{left_part}{cell_ref_colored} -> {hit_val_colored}{right_part}")
 
-def handle_output_row(sheet, hit_col_idx, row_idx, output_cols, filepath, sheet_name, cell_ref, hit_val, args):
+def handle_output_row(sheet, hit_col_idx, row_idx, output_cols, filepath, sheet_name, cell_ref, hit_val, patterns, args):
     sorted_cols = sorted(list(output_cols))
     
     left_cols = [c for c in sorted_cols if c < hit_col_idx]
@@ -399,26 +458,27 @@ def handle_output_row(sheet, hit_col_idx, row_idx, output_cols, filepath, sheet_
         
     parts = []
     if args.show_filename:
-        parts.append(filepath)
+        parts.append(colorize(filepath, Colors.FILENAME, args.use_color))
     if not args.no_sheetname:
-        parts.append(f"({sheet_name})")
+        parts.append(colorize(f"({sheet_name})", Colors.LOCATION, args.use_color))
     
-    prefix = " ".join(parts) + ": " if parts else ""
-    print(f"{prefix}{left_part}{cell_ref} -> {hit_val}{right_part}")
+    sep_colon_space = colorize(": ", Colors.SEPARATOR, args.use_color)
+    prefix = " ".join(parts) + sep_colon_space if parts else ""
+    cell_ref_colored = colorize(cell_ref, Colors.LOCATION, args.use_color)
+    hit_val_colored = highlight_matches(hit_val, patterns, args.use_color) if not args.only_matching else colorize(hit_val, Colors.MATCH, args.use_color)
+    print(f"{prefix}{left_part}{cell_ref_colored} -> {hit_val_colored}{right_part}")
 
 def search_excel_file(filepath, patterns, args):
     if args.verbose:
         print(f"[Verbose] Searching Excel file: {filepath}", file=sys.stderr)
         
     try:
-        # data_only=True to get evaluated formula values
         wb = openpyxl.load_workbook(filepath, data_only=True)
     except Exception as e:
         if args.verbose:
             print(f"[Verbose] Failed to load Excel file {filepath}: {e}", file=sys.stderr)
         return False
 
-    # Parse output columns/rows if provided and valid
     output_rows = None
     if args.output_column and args.output_column != "":
         output_rows = parse_search_rows(args.output_column, "--output-column")
@@ -427,11 +487,9 @@ def search_excel_file(filepath, patterns, args):
     if args.output_row and args.output_row != "":
         output_cols = parse_search_columns(args.output_row, "--output-row")
 
-    # Parse search scope limits (column and row filters)
     search_cols = parse_search_columns(args.search_column, "--search-column")
     search_rows = parse_search_rows(args.search_row, "--search-row")
 
-    # Resolve relative contexts
     before_r = max(args.before_context, args.context)
     after_r = max(args.after_context, args.context)
     before_c = max(args.before_col, args.col_context)
@@ -439,10 +497,13 @@ def search_excel_file(filepath, patterns, args):
 
     limit_reached = False
     match_count = 0
+    filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+
     for sheet in wb.worksheets:
         if limit_reached:
             break
-        # Generator helper to iterate through matching target cells efficiently
+        sheet_title_colored = colorize(f"({sheet.title})", Colors.LOCATION, args.use_color)
+
         def get_cells_to_scan(s, s_rows, s_cols):
             if s_rows is not None:
                 for r in sorted(s_rows):
@@ -460,7 +521,6 @@ def search_excel_file(filepath, patterns, args):
                             continue
                         yield r, c, cell
 
-        # Scan target cells
         for r_idx, c_idx, cell in get_cells_to_scan(sheet, search_rows, search_cols):
             if limit_reached:
                 break
@@ -491,8 +551,9 @@ def search_excel_file(filepath, patterns, args):
                         if not args.count and args.files_output_mode == "normal":
                             col_letter = get_column_letter(c_idx)
                             cell_ref = f"{col_letter}{r_idx}"
+                            cell_ref_colored = colorize(cell_ref, Colors.LOCATION, args.use_color)
+                            matched_text_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                             
-                            # Resolve target rows and columns for context
                             target_rows = None
                             if output_rows is not None:
                                 target_rows = output_rows
@@ -516,36 +577,36 @@ def search_excel_file(filepath, patterns, args):
                                         target_cols.add(c)
                             
                             if not args.show_location:
-                                prefix = f"{filepath}: " if args.show_filename else ""
+                                prefix = f"{filepath_colored}: " if args.show_filename else ""
                                 if args.location_only:
                                     print(prefix.rstrip(": "))
                                 else:
-                                    print(f"{prefix}{matched_text}")
+                                    print(f"{prefix}{matched_text_colored}")
                             else:
                                 parts = []
                                 if args.show_filename:
-                                    parts.append(filepath)
+                                    parts.append(filepath_colored)
                                 if not args.no_sheetname:
-                                    parts.append(f"({sheet.title})")
+                                    parts.append(sheet_title_colored)
                                 prefix_base = " ".join(parts)
                                 
                                 if args.location_only:
-                                    prefix = f"{prefix_base}: {cell_ref}" if prefix_base else f"{cell_ref}"
+                                    prefix = f"{prefix_base}: {cell_ref_colored}" if prefix_base else f"{cell_ref_colored}"
                                     print(prefix)
                                 else:
                                     if target_rows:
                                         handle_output_column(
                                             sheet, c_idx, r_idx, target_rows,
-                                            filepath, sheet.title, cell_ref, matched_text, args
+                                            filepath, sheet.title, cell_ref, matched_text, patterns, args
                                         )
                                     elif target_cols:
                                         handle_output_row(
                                             sheet, c_idx, r_idx, target_cols,
-                                            filepath, sheet.title, cell_ref, matched_text, args
+                                            filepath, sheet.title, cell_ref, matched_text, patterns, args
                                         )
                                     else:
-                                        prefix = f"{prefix_base}: {cell_ref} -> " if prefix_base else f"{cell_ref} -> "
-                                        print(f"{prefix}{matched_text}")
+                                        prefix = f"{prefix_base}: {cell_ref_colored} -> " if prefix_base else f"{cell_ref_colored} -> "
+                                        print(f"{prefix}{matched_text_colored}")
                         if limit_reached:
                             break
             else:
@@ -564,6 +625,8 @@ def search_excel_file(filepath, patterns, args):
                     if not args.count and args.files_output_mode == "normal":
                         col_letter = get_column_letter(c_idx)
                         cell_ref = f"{col_letter}{r_idx}"
+                        cell_ref_colored = colorize(cell_ref, Colors.LOCATION, args.use_color)
+                        val_str_colored = highlight_matches(val_str, patterns, args.use_color)
                         
                         target_rows = None
                         if output_rows is not None:
@@ -588,74 +651,72 @@ def search_excel_file(filepath, patterns, args):
                                     target_cols.add(c)
                         
                         if not args.show_location:
-                            prefix = f"{filepath}: " if args.show_filename else ""
+                            prefix = f"{filepath_colored}: " if args.show_filename else ""
                             if args.location_only:
                                 print(prefix.rstrip(": "))
                             else:
-                                print(f"{prefix}{val_str}")
+                                print(f"{prefix}{val_str_colored}")
                         else:
                             parts = []
                             if args.show_filename:
-                                parts.append(filepath)
+                                parts.append(filepath_colored)
                             if not args.no_sheetname:
-                                parts.append(f"({sheet.title})")
+                                parts.append(sheet_title_colored)
                             prefix_base = " ".join(parts)
                             
                             if args.location_only:
-                                prefix = f"{prefix_base}: {cell_ref}" if prefix_base else f"{cell_ref}"
+                                prefix = f"{prefix_base}: {cell_ref_colored}" if prefix_base else f"{cell_ref_colored}"
                                 print(prefix)
                             else:
                                 if target_rows:
                                     handle_output_column(
                                         sheet, c_idx, r_idx, target_rows,
-                                        filepath, sheet.title, cell_ref, val_str, args
+                                        filepath, sheet.title, cell_ref, val_str, patterns, args
                                     )
                                 elif target_cols:
                                     handle_output_row(
                                         sheet, c_idx, r_idx, target_cols,
-                                        filepath, sheet.title, cell_ref, val_str, args
+                                        filepath, sheet.title, cell_ref, val_str, patterns, args
                                     )
                                 else:
-                                    prefix = f"{prefix_base}: {cell_ref} -> " if prefix_base else f"{cell_ref} -> "
-                                    print(f"{prefix}{val_str}")
+                                    prefix = f"{prefix_base}: {cell_ref_colored} -> " if prefix_base else f"{cell_ref_colored} -> "
+                                    print(f"{prefix}{val_str_colored}")
 
     limit_reached = args.max_count > 0 and match_count >= args.max_count
     if args.count and limit_reached and args.verbose:
         print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
 
     if args.count:
+        sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
         if not args.show_filename:
             print(f"{match_count}")
         else:
-            print(f"{filepath}:{match_count}")
+            print(f"{filepath_colored}{sep_colon}{match_count}")
 
     if args.verbose and match_count == 0:
         print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
 
     return match_count > 0
 
-
 def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False):
-    # Default file name & directory exclusions (VCS & IDE folders)
     if not no_default_exclude:
         lower_name = filename.lower()
-        if filename.startswith("~$") or lower_name.endswith(".tmp"):
+        if (filename.startswith("~$") or lower_name.endswith(".tmp") or
+            filename.endswith("~") or lower_name.endswith(".swp") or
+            lower_name.endswith(".swo") or filename.startswith(".#")):
             return True
             
         if lower_name in [".ds_store", "thumbs.db", "desktop.ini"]:
             return True
             
-        normalized_path = filepath.replace("\\", "/")
-        path_parts = normalized_path.split("/")
+        path_parts = PurePath(filepath).parts
         if any(part in [".git", ".svn", ".idea", ".zed"] for part in path_parts):
             return True
             
-    # User specified exclusions (--exclude)
     for pattern in exclude_patterns:
         if fnmatch.fnmatch(filename, pattern):
             return True
             
-    # User specified inclusions (--include)
     if include_patterns:
         matched_include = False
         for pattern in include_patterns:
@@ -669,7 +730,7 @@ def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_de
 
 def load_patterns_from_files(files):
     patterns = []
-    encodings = ["utf-8", "cp932", "shift_jis"]
+    encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
     
     for filepath in files:
         if not os.path.exists(filepath):
@@ -686,7 +747,7 @@ def load_patterns_from_files(files):
                 continue
                 
         if content is None:
-            print(f"Error: Could not decode pattern file {filepath}. Please use UTF-8 or Shift_JIS/CP932.", file=sys.stderr)
+            print(f"Error: Could not decode pattern file {filepath}. Please use UTF-8, EUC-JP, or Shift_JIS/CP932.", file=sys.stderr)
             sys.exit(2)
             
         for line in content:
@@ -697,7 +758,6 @@ def load_patterns_from_files(files):
     return patterns
 
 def determine_files_output_mode():
-    # Determine priority between -l and -L based on argument position
     l_idx = -1
     L_idx = -1
     for idx, arg in enumerate(sys.argv):
@@ -711,7 +771,6 @@ def determine_files_output_mode():
     return "normal"
 
 def determine_is_regex(args):
-    # Determine global matching mode based on last wins priority
     regex_flags = ["-E", "--extended-regexp", "-P", "--perl-regexp", "--regex"]
     fixed_flags = ["-F", "--fixed-strings"]
     
@@ -730,7 +789,6 @@ def determine_is_regex(args):
     return last_regex_idx > last_fixed_idx
 
 def determine_show_location(args):
-    # Determine priority between -n and --no-location based on argument position
     location_flags = ["-n", "--line-number"]
     no_location_flags = ["--no-location"]
     
@@ -749,7 +807,6 @@ def determine_show_location(args):
     return last_location_idx > last_no_location_idx
 
 def determine_show_filename(is_multi_file):
-    # Determine priority between -h and -H based on argument position
     h_idx = -1
     H_idx = -1
     for idx, arg in enumerate(sys.argv):
@@ -767,31 +824,24 @@ def main():
     parser = get_parser()
     args = parser.parse_args()
     
-    # Shift positional arguments if pattern positional is omitted while -f, -e, or --regex-e is specified.
-    # When multiple paths are provided with nargs="+", the first path gets bound to args.pattern.
-    # We insert it back to the beginning of args.path list.
     if (args.file or args.regexp or args.regex_e) and args.pattern is not None:
         args.path.insert(0, args.pattern)
         args.pattern = None
 
-    # Resolve global matching mode (regex vs fixed strings) using last-wins priority
     args.regex = determine_is_regex(args)
-    # Resolve global location display mode using last-wins priority
     args.show_location = determine_show_location(args)
+    args.use_color = should_use_color(args.color)
 
     if args.path is None:
-        # Re-trigger argparse required positional argument error
         parser.error("the following arguments are required: path")
 
     if args.pattern is None and not args.regexp and not args.regex_e and not args.file:
         parser.error("PATTERN is required when -e/--regexp, --regex-e, and -f/--file are not specified.")
 
-    # quiet mode redirection
     if args.quiet:
         sys.stdout = open(os.devnull, "w")
         sys.stderr = open(os.devnull, "w")
         
-    # Load file patterns and compile queries
     file_patterns = load_patterns_from_files(args.file)
     patterns = []
     if args.pattern is not None and args.pattern != "":
@@ -813,7 +863,7 @@ def main():
         if not args.quiet:
             print("Error: No search pattern specified. Please provide PATTERN, -e/--regexp, --regex-e, or -f/--file.", file=sys.stderr)
         sys.exit(2)
-    # Helper to route files by extension
+
     def process_file(filepath):
         _, ext = os.path.splitext(filepath.lower())
         if ext in [".md", ".txt", ".csv", ".tsv"]:
@@ -825,14 +875,15 @@ def main():
                 print(f"[Verbose] Skipped unsupported file: {filepath}", file=sys.stderr)
             return False
 
-    # Pre-collect and expand directories to flat files list from multiple target paths
     files_to_search = []
     has_glob_error = False
     import glob
     for path_entry in args.path:
-        # Expand wildcards (supports recursion if ** is used)
-        matched_paths = glob.glob(path_entry, recursive=True)
-        
+        if os.path.exists(path_entry):
+            matched_paths = [path_entry]
+        else:
+            matched_paths = glob.glob(path_entry, recursive=True)
+            
         if not matched_paths:
             if not args.quiet:
                 print(f"Error: No files or directories matched the path/pattern: {path_entry}", file=sys.stderr)
@@ -840,13 +891,12 @@ def main():
             continue
             
         for p in matched_paths:
-            if os.path.isfile(p):
-                abs_p = os.path.abspath(p)
-                if not should_exclude(abs_p, os.path.basename(abs_p), args.exclude, args.include, args.no_default_exclude):
-                    files_to_search.append(abs_p)
-            elif os.path.isdir(p):
-                # Skip top-level directory if it matches default ignored folders list (unless bypassed)
-                dir_name = os.path.basename(os.path.normpath(p))
+            norm_p = os.path.normpath(p)
+            if os.path.isfile(norm_p):
+                if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude):
+                    files_to_search.append(norm_p)
+            elif os.path.isdir(norm_p):
+                dir_name = os.path.basename(norm_p)
                 if not args.no_default_exclude and dir_name in [".git", ".svn", ".idea", ".zed"]:
                     continue
                 matched_exclude_dir = False
@@ -857,15 +907,12 @@ def main():
                 if matched_exclude_dir:
                     continue
 
-                abs_dir = os.path.abspath(p)
                 if args.recursive:
-                    for root, dirs, files in os.walk(abs_dir):
+                    for root, dirs, files in os.walk(norm_p):
                         pruned_dirs = []
                         for d in dirs:
-                            # 1. Default exclusions (VCS / IDE)
                             if not args.no_default_exclude and d in [".git", ".svn", ".idea", ".zed"]:
                                 continue
-                            # 2. User specified directory exclusions
                             matched_exclude = False
                             for pattern in args.exclude_dir:
                                 if fnmatch.fnmatch(d, pattern):
@@ -882,7 +929,7 @@ def main():
                             if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude):
                                 files_to_search.append(full_path)
                 else:
-                    for entry in os.scandir(abs_dir):
+                    for entry in os.scandir(norm_p):
                         if entry.is_file():
                             if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude):
                                 files_to_search.append(entry.path)
@@ -893,7 +940,6 @@ def main():
         else:
             sys.exit(1)
 
-    # Determine multi file and filename show settings
     is_multi_file = len(files_to_search) > 1
     args.show_filename = determine_show_filename(is_multi_file)
     args.files_output_mode = determine_files_output_mode()
@@ -911,12 +957,11 @@ def main():
             
         if args.files_output_mode == "with_matches":
             if matched:
-                print(fp)
+                print(colorize(fp, Colors.FILENAME, args.use_color))
         elif args.files_output_mode == "without_match":
             if not matched:
-                print(fp)
+                print(colorize(fp, Colors.FILENAME, args.use_color))
                                 
-    # If a path resolving/globbing error occurred, exit with status 2
     if has_glob_error:
         sys.exit(2)
 
@@ -924,8 +969,6 @@ def main():
         sys.exit(0)
     else:
         sys.exit(1)
-
-
 
 if __name__ == "__main__":
     main()

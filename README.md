@@ -5,7 +5,7 @@
 
 `officegrep` is a lightweight, accurate, grep-like CLI tool that searches both text files and Excel files (`.xlsx`, `.xlsm`) with location details (such as line numbers, sheet names, and cell coordinates). 
 
-It is optimized for Windows terminals (PowerShell / Command Prompt) and supports features like automatic wildcard expansion (Globbing) natively.
+It is cross-platform (Linux, macOS, Windows) and optimized for both Unix shells and Windows terminals (PowerShell / Command Prompt). It supports features like automatic wildcard expansion (Globbing) natively when needed.
 
 ---
 
@@ -160,6 +160,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--exclude=PAT` | | Skip files whose base name matches PAT (supports wildcards `*`, `?`). |
 | `--exclude-dir=DIR` | | Skip directories matching DIR. |
 | `--no-default-exclude`| | Disable default exclusions (VCS/IDE directories and OS/Office metadata files). |
+| `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |
 | `-B NUM` | `--before-context` | Print NUM lines/rows of leading context before matching lines/cells. |
 | `-A NUM` | `--after-context` | Print NUM lines/rows of trailing context after matching lines/cells. |
 | `-C NUM` | `--context` | Print NUM lines/rows of output context. |
@@ -182,6 +183,7 @@ Unless `--no-default-exclude` is specified, the following files and directories 
 - **Metadata and Temporary Files**:
   - `~$*` (Office temporary/owner files)
   - `*.tmp`
+  - `*~`, `*.swp`, `*.swo`, `.#*` (Linux/Vim/Emacs temporary and swap files)
   - `.DS_Store`
   - `Thumbs.db`
   - `desktop.ini`
