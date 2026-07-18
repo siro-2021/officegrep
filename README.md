@@ -20,7 +20,7 @@ It is optimized for Windows terminals (PowerShell / Command Prompt) and supports
 - **Grep-like Options**:
   - Built-in support for recursive search (`-r`), case insensitivity (`-i`), regular expressions (`-E`/`-P`/`--regex`), displaying only the matching part (`-o`), files-with-matches/without-match (`-l`/`-L`), exclusions (`--exclude`/`--exclude-dir`), and more.
 - **OR Search with Bracket Expansion**:
-  - Wrap multiple search queries in brackets like `[query1,query2]` to search for any match (not supported in regex mode).
+  - Wrap multiple search patterns in brackets like `[pattern1,pattern2]` to search for any match (not supported in regex mode).
 - **Advanced Excel Context & Extraction Options**:
   - Restrict the search scope to specific rows/columns (`--search-row`, `--search-column`).
   - Output associated row/column context values transposed alongside the match (`--output-row`, `--output-column`).
@@ -137,7 +137,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--verbose` | | Display verbose run execution details (encoding info, skipped files, etc.) to stderr. |
 | `-i` | `--ignore-case` | Ignore case distinctions. |
 | `-r` | `--recursive` | Search directories recursively. |
-| `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat query as a regular expression. |
+| `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat pattern as a regular expression. |
 | `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
 | `-l` | `--files-with-matches` | Only print the names of files with matching lines/cells. |
 | `-L` | `--files-without-match` | Only print the names of files that contain no matches. |
