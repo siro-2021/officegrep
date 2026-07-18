@@ -51,7 +51,10 @@ def match_glob(name, pattern, sensitivity="os"):
         return fnmatch.fnmatch(name, pattern)
 
 def expand_path_entry(path_entry, glob_case="os", include_hidden=False):
+    if path_entry == "-":
+        return ["-"]
     if glob.has_magic(path_entry) or not os.path.exists(path_entry):
+
         kwargs = {"recursive": True}
         if sys.version_info >= (3, 11):
             kwargs["include_hidden"] = include_hidden
@@ -115,7 +118,8 @@ def get_parser():
     parser.add_argument("--help", action="help", help="show this help message and exit")
     parser.add_argument("pattern", metavar="PATTERN", nargs="?", default=None,
                         help="The string or regex pattern to search for. Can specify multiple patterns for OR search wrapped in brackets, e.g. '[pattern1,pattern2]'.")
-    parser.add_argument("path", nargs="+", help="The file or directory paths to search in.")
+    parser.add_argument("path", nargs="*", default=[], help="The file or directory paths to search in (use '-' or omit for standard input).")
+
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
     parser.add_argument("-i", "--ignore-case", action="store_true", help="Ignore case distinctions.")
@@ -295,38 +299,8 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
             sys.exit(1)
     return patterns
 
-def search_text_file(filepath, patterns, args):
-    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
-    if args.verbose:
-        print(f"[Verbose] Searching text file: {disp_filepath}", file=sys.stderr)
-
-        
-    encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
-    content = None
-    used_encoding = None
-    
-    for enc in encodings:
-        try:
-            with open(filepath, "r", encoding=enc) as f:
-                content = f.readlines()
-                used_encoding = enc
-                break
-        except UnicodeDecodeError:
-            continue
-            
-    if content is None:
-        try:
-            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-                content = f.readlines()
-                used_encoding = "utf-8 (fallback)"
-        except Exception as e:
-            if args.verbose:
-                print(f"[Verbose] Failed to read {filepath}: {e}", file=sys.stderr)
-            return
-
-    if args.verbose and used_encoding:
-        print(f"[Verbose] Decoded {filepath} using {used_encoding}", file=sys.stderr)
-
+def search_text_lines(content, display_name, patterns, args):
+    disp_filepath = format_path_separator(display_name, getattr(args, "path_separator", "native"))
     match_count = 0
     matched_indices = []
     line_matches = {}
@@ -464,6 +438,58 @@ def search_text_file(filepath, patterns, args):
 
 
     return match_count > 0
+
+def search_text_file(filepath, patterns, args):
+    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
+    if args.verbose:
+        print(f"[Verbose] Searching text file: {disp_filepath}", file=sys.stderr)
+        
+    encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
+    content = None
+    used_encoding = None
+    
+    for enc in encodings:
+        try:
+            with open(filepath, "r", encoding=enc) as f:
+                content = f.readlines()
+                used_encoding = enc
+                break
+        except UnicodeDecodeError:
+            continue
+            
+    if content is None:
+        try:
+            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
+                content = f.readlines()
+                used_encoding = "utf-8 (fallback)"
+        except Exception as e:
+            if args.verbose:
+                print(f"[Verbose] Failed to read {filepath}: {e}", file=sys.stderr)
+            return False
+
+    if args.verbose and used_encoding:
+        print(f"[Verbose] Decoded {filepath} using {used_encoding}", file=sys.stderr)
+
+    return search_text_lines(content, filepath, patterns, args)
+
+def search_stdin(patterns, args):
+    if args.verbose:
+        print("[Verbose] Searching standard input", file=sys.stderr)
+    try:
+        if hasattr(sys.stdin, "reconfigure"):
+            sys.stdin.reconfigure(errors="replace")
+    except Exception:
+        pass
+
+    try:
+        content = sys.stdin.readlines()
+    except Exception as e:
+        if args.verbose:
+            print(f"[Verbose] Failed to read standard input: {e}", file=sys.stderr)
+        return False
+
+    return search_text_lines(content, "(standard input)", patterns, args)
+
 
 def format_value(val):
     return str(val) if val is not None else ""
@@ -910,8 +936,9 @@ def main():
     args.show_location = determine_show_location(args)
     args.use_color = should_use_color(args.color)
 
-    if args.path is None:
-        parser.error("the following arguments are required: path")
+    if not args.path:
+        args.path = ["-"]
+
 
     if args.pattern is None and not args.regexp and not args.regex_e and not args.file:
         parser.error("PATTERN is required when -e/--regexp, --regex-e, and -f/--file are not specified.")
@@ -977,7 +1004,11 @@ def main():
             continue
             
         for p in matched_paths:
+            if p == "-":
+                files_to_search.append("-")
+                continue
             norm_p = os.path.normpath(p)
+
             if os.path.isfile(norm_p):
                 if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                     files_to_search.append(norm_p)
@@ -1040,7 +1071,11 @@ def main():
 
     has_any_match = False
     for fp in files_to_search:
-        matched = process_file(fp)
+        if fp == "-":
+            matched = search_stdin(patterns, args)
+        else:
+            matched = process_file(fp)
+
         if matched:
             has_any_match = True
             
