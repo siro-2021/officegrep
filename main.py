@@ -11,20 +11,20 @@ VERSION = "0.1.0"
 def get_parser():
     parser = configargparse.ArgumentParser(
         prog="officegrep",
-        description="Search text and Excel files for a query, like grep, with location info.",
+        description="Search text and Excel files for a pattern, like grep, with location info.",
         formatter_class=configargparse.ArgumentDefaultsHelpFormatter,
         add_help=False
     )
     parser.add_argument("--help", action="help", help="show this help message and exit")
-    parser.add_argument("query", nargs="?", default=None,
-                        help="The string or regex pattern to search for. Can specify multiple queries for OR search wrapped in brackets, e.g. '[query1,query2]'.")
+    parser.add_argument("pattern", metavar="PATTERN", nargs="?", default=None,
+                        help="The string or regex pattern to search for. Can specify multiple patterns for OR search wrapped in brackets, e.g. '[pattern1,pattern2]'.")
     parser.add_argument("path", nargs="+", help="The file or directory paths to search in.")
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
     parser.add_argument("-i", "--ignore-case", action="store_true", help="Ignore case distinctions.")
     parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively.")
     parser.add_argument("--regex", "-E", "--extended-regexp", "-P", "--perl-regexp", action="store_true",
-                        help="Treat query as a regular expression.")
+                        help="Treat pattern as a regular expression.")
     parser.add_argument("-F", "--fixed-strings", action="store_true",
                         help="Interpret PATTERNS as fixed strings, not regular expressions.")
     parser.add_argument("-l", "--files-with-matches", action="store_true", help="Only print the names of files with matching lines/cells.")
@@ -145,37 +145,37 @@ def parse_search_rows(row_str, arg_name="--search-row"):
                 sys.exit(1)
     return rows
 
-def compile_queries(query_input, is_regex, ignore_case, line_regexp=False, word_regexp=False):
-    if isinstance(query_input, list):
-        raw_queries = query_input
+def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, word_regexp=False):
+    if isinstance(pattern_input, list):
+        raw_patterns = pattern_input
     else:
-        # Check if queries are wrapped in brackets (e.g., [gemini,openai])
-        if not is_regex and query_input.startswith('[') and query_input.endswith(']'):
-            raw_queries = query_input[1:-1].split(',')
+        # Check if patterns are wrapped in brackets (e.g., [gemini,openai])
+        if not is_regex and pattern_input.startswith('[') and pattern_input.endswith(']'):
+            raw_patterns = pattern_input[1:-1].split(',')
         else:
-            raw_queries = [query_input]
+            raw_patterns = [pattern_input]
         
     patterns = []
     flags = re.IGNORECASE if ignore_case else 0
-    for q in raw_queries:
-        q_stripped = q.strip()
+    for p in raw_patterns:
+        p_stripped = p.strip()
         if is_regex:
-            pattern_str = q_stripped
+            pattern_str = p_stripped
         else:
-            pattern_str = re.escape(q_stripped)
+            pattern_str = re.escape(p_stripped)
             
         if line_regexp:
             pattern_str = f"^{pattern_str}$"
             
-        if word_regexp and q_stripped:
-            lead_b = r"\b" if re.match(r"^\w", q_stripped) else ""
-            trail_b = r"\b" if re.search(r"\w$", q_stripped) else ""
+        if word_regexp and p_stripped:
+            lead_b = r"\b" if re.match(r"^\w", p_stripped) else ""
+            trail_b = r"\b" if re.search(r"\w$", p_stripped) else ""
             pattern_str = f"{lead_b}{pattern_str}{trail_b}"
             
         try:
             patterns.append(re.compile(pattern_str, flags))
         except re.error as e:
-            print(f"Error: Invalid regular expression '{q_stripped}': {e}", file=sys.stderr)
+            print(f"Error: Invalid regular expression '{p_stripped}': {e}", file=sys.stderr)
             sys.exit(1)
     return patterns
 
@@ -767,12 +767,12 @@ def main():
     parser = get_parser()
     args = parser.parse_args()
     
-    # Shift positional arguments if query positional is omitted while -f, -e, or --regex-e is specified.
-    # When multiple paths are provided with nargs="+", the first path gets bound to args.query.
+    # Shift positional arguments if pattern positional is omitted while -f, -e, or --regex-e is specified.
+    # When multiple paths are provided with nargs="+", the first path gets bound to args.pattern.
     # We insert it back to the beginning of args.path list.
-    if (args.file or args.regexp or args.regex_e) and args.query is not None:
-        args.path.insert(0, args.query)
-        args.query = None
+    if (args.file or args.regexp or args.regex_e) and args.pattern is not None:
+        args.path.insert(0, args.pattern)
+        args.pattern = None
 
     # Resolve global matching mode (regex vs fixed strings) using last-wins priority
     args.regex = determine_is_regex(args)
@@ -783,7 +783,7 @@ def main():
         # Re-trigger argparse required positional argument error
         parser.error("the following arguments are required: path")
 
-    if args.query is None and not args.regexp and not args.regex_e and not args.file:
+    if args.pattern is None and not args.regexp and not args.regex_e and not args.file:
         parser.error("PATTERN is required when -e/--regexp, --regex-e, and -f/--file are not specified.")
 
     # quiet mode redirection
@@ -794,24 +794,24 @@ def main():
     # Load file patterns and compile queries
     file_patterns = load_patterns_from_files(args.file)
     patterns = []
-    if args.query is not None and args.query != "":
-        patterns = compile_queries(args.query, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+    if args.pattern is not None and args.pattern != "":
+        patterns = compile_patterns(args.pattern, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
         
     if args.regexp:
-        compiled_regexp = compile_queries(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_regexp = compile_patterns(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
         patterns.extend(compiled_regexp)
 
     if args.regex_e:
-        compiled_regex_e = compile_queries(args.regex_e, True, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_regex_e = compile_patterns(args.regex_e, True, args.ignore_case, args.line_regexp, args.word_regexp)
         patterns.extend(compiled_regex_e)
 
     if file_patterns:
-        compiled_file_patterns = compile_queries(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_file_patterns = compile_patterns(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
         patterns.extend(compiled_file_patterns)
         
     if not patterns:
         if not args.quiet:
-            print("Error: No search query specified. Please provide a query, -e/--regexp, --regex-e, or -f/--file.", file=sys.stderr)
+            print("Error: No search pattern specified. Please provide PATTERN, -e/--regexp, --regex-e, or -f/--file.", file=sys.stderr)
         sys.exit(2)
     # Helper to route files by extension
     def process_file(filepath):
