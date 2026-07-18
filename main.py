@@ -105,7 +105,10 @@ def get_parser():
     parser.add_argument("--version", action="version", version=f"officegrep {VERSION}")
     parser.add_argument("--verbose", action="store_true", help="Display verbose run execution details.")
     parser.add_argument("-i", "--ignore-case", action="store_true", help="Ignore case distinctions.")
-    parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively.")
+    parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively, without following symbolic links.")
+    parser.add_argument("-R", "--dereference-recursive", action="store_true", help="Search directories recursively, following all symbolic links.")
+    parser.add_argument("--dereference", action="store_true", help="Follow symbolic links when performing recursive directory search.")
+
     parser.add_argument("--regex", "-E", "--extended-regexp", "-P", "--perl-regexp", action="store_true",
                         help="Treat pattern as a regular expression.")
     parser.add_argument("-F", "--fixed-strings", action="store_true",
@@ -959,8 +962,12 @@ def main():
                 if matched_exclude_dir:
                     continue
 
-                if args.recursive:
-                    for root, dirs, files in os.walk(norm_p):
+                is_recursive = args.recursive or args.dereference_recursive
+                follow_links = args.dereference_recursive or args.dereference
+
+                if is_recursive:
+                    for root, dirs, files in os.walk(norm_p, followlinks=follow_links):
+
                         pruned_dirs = []
                         for d in dirs:
                             if not args.no_default_exclude and d in [".git", ".svn", ".idea", ".zed"]:
