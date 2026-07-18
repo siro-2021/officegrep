@@ -3,6 +3,8 @@ import os
 import sys
 import re
 import fnmatch
+import glob
+
 from pathlib import PurePath
 import configargparse
 import openpyxl
@@ -47,6 +49,20 @@ def match_glob(name, pattern, sensitivity="os"):
         return fnmatch.fnmatchcase(name.lower(), pattern.lower())
     else:
         return fnmatch.fnmatch(name, pattern)
+
+def expand_path_entry(path_entry, glob_case="os", include_hidden=False):
+    if glob.has_magic(path_entry) or not os.path.exists(path_entry):
+        kwargs = {"recursive": True}
+        if sys.version_info >= (3, 11):
+            kwargs["include_hidden"] = include_hidden
+        matched = glob.glob(path_entry, **kwargs)
+        if not matched:
+            return []
+        matched.sort()
+        return matched
+    else:
+        return [path_entry]
+
 
 
 
@@ -146,6 +162,9 @@ def get_parser():
                         help="Set path separator in output ('slash' for '/', 'backslash' for '\\', 'native' for OS default).")
     parser.add_argument("--glob-case-sensitivity", "--glob-case", choices=["sensitive", "insensitive", "os"], default="os",
                         help="Set case sensitivity for glob patterns in --include, --exclude, and --exclude-dir ('sensitive', 'insensitive', or 'os').")
+    parser.add_argument("--hidden", action="store_true",
+                        help="Include hidden files (filenames starting with '.') in wildcard matching and directory searches.")
+
 
 
     
@@ -730,8 +749,12 @@ def search_excel_file(filepath, patterns, args):
 
     return match_count > 0
 
-def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False, glob_case="os"):
+def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False, glob_case="os", include_hidden=False):
+    if not include_hidden and filename.startswith(".") and not no_default_exclude:
+        return True
+
     if not no_default_exclude:
+
         lower_name = filename.lower()
         if (filename.startswith("~$") or lower_name.endswith(".tmp") or
             filename.endswith("~") or lower_name.endswith(".swp") or
@@ -910,12 +933,8 @@ def main():
 
     files_to_search = []
     has_glob_error = False
-    import glob
     for path_entry in args.path:
-        if os.path.exists(path_entry):
-            matched_paths = [path_entry]
-        else:
-            matched_paths = glob.glob(path_entry, recursive=True)
+        matched_paths = expand_path_entry(path_entry, glob_case=args.glob_case_sensitivity, include_hidden=args.hidden)
             
         if not matched_paths:
             if not args.quiet:
@@ -926,7 +945,7 @@ def main():
         for p in matched_paths:
             norm_p = os.path.normpath(p)
             if os.path.isfile(norm_p):
-                if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
+                if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                     files_to_search.append(norm_p)
             elif os.path.isdir(norm_p):
                 dir_name = os.path.basename(norm_p)
@@ -959,13 +978,16 @@ def main():
                         
                         for file in files:
                             full_path = os.path.join(root, file)
-                            if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
+                            if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                                 files_to_search.append(full_path)
                 else:
                     for entry in os.scandir(norm_p):
                         if entry.is_file():
-                            if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
+                            if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                                 files_to_search.append(entry.path)
+
+    files_to_search.sort()
+
 
 
     if not files_to_search:
