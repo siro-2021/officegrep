@@ -179,6 +179,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--no-default-exclude`| | Disable default exclusions (VCS/IDE directories and OS/Office metadata files). |
 | `--path-separator=SEP`| `--path-sep` | Set path separator for output (`slash` for `/`, `backslash` for `\`, `native` for OS default). |
 | `--glob-case-sensitivity=MODE`| `--glob-case` | Set case sensitivity for glob patterns (`sensitive`, `insensitive`, `os`). |
+| `--hidden` | | Include hidden files (filenames starting with '.') in wildcard matching and searches. |
+
 
 | `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |
 
