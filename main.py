@@ -31,6 +31,16 @@ def colorize(text, color_code, use_color):
         return text
     return f"{color_code}{text}{Colors.RESET}"
 
+def format_path_separator(path_str, sep_choice):
+    if not path_str or sep_choice == "native":
+        return path_str
+    if sep_choice in ("slash", "/"):
+        return path_str.replace("\\", "/")
+    elif sep_choice in ("backslash", "\\"):
+        return path_str.replace("/", "\\")
+    return path_str
+
+
 def highlight_matches(line, patterns, use_color):
     if not use_color or not patterns:
         return line
@@ -123,6 +133,9 @@ def get_parser():
                         help="Skip directories matching PATTERN. Can be specified multiple times.")
     parser.add_argument("--no-default-exclude", action="store_true",
                         help="Disable default exclusions (VCS/IDE directories and OS/Office metadata files).")
+    parser.add_argument("--path-separator", "--path-sep", choices=["slash", "backslash", "native"], default="native",
+                        help="Set path separator in output ('slash' for '/', 'backslash' for '\\', 'native' for OS default).")
+
     
     parser.add_argument("--output-column", default=None,
                         help="Output the column containing the match transposed (Excel xlsx/xlsm only). Takes rows (e.g. 5, 5,10, or 5:10).")
@@ -230,8 +243,10 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
     return patterns
 
 def search_text_file(filepath, patterns, args):
+    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
     if args.verbose:
-        print(f"[Verbose] Searching text file: {filepath}", file=sys.stderr)
+        print(f"[Verbose] Searching text file: {disp_filepath}", file=sys.stderr)
+
         
     encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
     content = None
@@ -300,9 +315,10 @@ def search_text_file(filepath, patterns, args):
         before_ctx = max(args.before_context, args.context)
         after_ctx = max(args.after_context, args.context)
         
-        filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+        filepath_colored = colorize(disp_filepath, Colors.FILENAME, args.use_color)
         sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
         sep_dash = colorize("-", Colors.SEPARATOR, args.use_color)
+
         
         if before_ctx > 0 or after_ctx > 0:
             to_print = {}
@@ -380,10 +396,10 @@ def search_text_file(filepath, patterns, args):
 
     limit_reached = args.max_count > 0 and len(matched_indices) >= args.max_count
     if args.count and limit_reached and args.verbose:
-        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
+        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {disp_filepath}", file=sys.stderr)
 
     if args.count:
-        filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+        filepath_colored = colorize(disp_filepath, Colors.FILENAME, args.use_color)
         sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
         if not args.show_filename:
             print(f"{match_count}")
@@ -391,7 +407,8 @@ def search_text_file(filepath, patterns, args):
             print(f"{filepath_colored}{sep_colon}{match_count}")
 
     if args.verbose and match_count == 0:
-        print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
+        print(f"[Verbose] No matches found in: {disp_filepath}", file=sys.stderr)
+
 
     return match_count > 0
 
@@ -469,15 +486,17 @@ def handle_output_row(sheet, hit_col_idx, row_idx, output_cols, filepath, sheet_
     print(f"{prefix}{left_part}{cell_ref_colored} -> {hit_val_colored}{right_part}")
 
 def search_excel_file(filepath, patterns, args):
+    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
     if args.verbose:
-        print(f"[Verbose] Searching Excel file: {filepath}", file=sys.stderr)
+        print(f"[Verbose] Searching Excel file: {disp_filepath}", file=sys.stderr)
         
     try:
         wb = openpyxl.load_workbook(filepath, data_only=True)
     except Exception as e:
         if args.verbose:
-            print(f"[Verbose] Failed to load Excel file {filepath}: {e}", file=sys.stderr)
+            print(f"[Verbose] Failed to load Excel file {disp_filepath}: {e}", file=sys.stderr)
         return False
+
 
     output_rows = None
     if args.output_column and args.output_column != "":
@@ -497,7 +516,8 @@ def search_excel_file(filepath, patterns, args):
 
     limit_reached = False
     match_count = 0
-    filepath_colored = colorize(filepath, Colors.FILENAME, args.use_color)
+    filepath_colored = colorize(disp_filepath, Colors.FILENAME, args.use_color)
+
 
     for sheet in wb.worksheets:
         if limit_reached:
@@ -597,12 +617,12 @@ def search_excel_file(filepath, patterns, args):
                                     if target_rows:
                                         handle_output_column(
                                             sheet, c_idx, r_idx, target_rows,
-                                            filepath, sheet.title, cell_ref, matched_text, patterns, args
+                                            disp_filepath, sheet.title, cell_ref, matched_text, patterns, args
                                         )
                                     elif target_cols:
                                         handle_output_row(
                                             sheet, c_idx, r_idx, target_cols,
-                                            filepath, sheet.title, cell_ref, matched_text, patterns, args
+                                            disp_filepath, sheet.title, cell_ref, matched_text, patterns, args
                                         )
                                     else:
                                         prefix = f"{prefix_base}: {cell_ref_colored} -> " if prefix_base else f"{cell_ref_colored} -> "
@@ -671,12 +691,12 @@ def search_excel_file(filepath, patterns, args):
                                 if target_rows:
                                     handle_output_column(
                                         sheet, c_idx, r_idx, target_rows,
-                                        filepath, sheet.title, cell_ref, val_str, patterns, args
+                                        disp_filepath, sheet.title, cell_ref, val_str, patterns, args
                                     )
                                 elif target_cols:
                                     handle_output_row(
                                         sheet, c_idx, r_idx, target_cols,
-                                        filepath, sheet.title, cell_ref, val_str, patterns, args
+                                        disp_filepath, sheet.title, cell_ref, val_str, patterns, args
                                     )
                                 else:
                                     prefix = f"{prefix_base}: {cell_ref_colored} -> " if prefix_base else f"{cell_ref_colored} -> "
@@ -684,7 +704,7 @@ def search_excel_file(filepath, patterns, args):
 
     limit_reached = args.max_count > 0 and match_count >= args.max_count
     if args.count and limit_reached and args.verbose:
-        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {filepath}", file=sys.stderr)
+        print(f"[Verbose] Match count reached max-count limit ({args.max_count}) in: {disp_filepath}", file=sys.stderr)
 
     if args.count:
         sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
@@ -694,7 +714,7 @@ def search_excel_file(filepath, patterns, args):
             print(f"{filepath_colored}{sep_colon}{match_count}")
 
     if args.verbose and match_count == 0:
-        print(f"[Verbose] No matches found in: {filepath}", file=sys.stderr)
+        print(f"[Verbose] No matches found in: {disp_filepath}", file=sys.stderr)
 
     return match_count > 0
 
@@ -957,10 +977,13 @@ def main():
             
         if args.files_output_mode == "with_matches":
             if matched:
-                print(colorize(fp, Colors.FILENAME, args.use_color))
+                disp_fp = format_path_separator(fp, args.path_separator)
+                print(colorize(disp_fp, Colors.FILENAME, args.use_color))
         elif args.files_output_mode == "without_match":
             if not matched:
-                print(colorize(fp, Colors.FILENAME, args.use_color))
+                disp_fp = format_path_separator(fp, args.path_separator)
+                print(colorize(disp_fp, Colors.FILENAME, args.use_color))
+
                                 
     if has_glob_error:
         sys.exit(2)
