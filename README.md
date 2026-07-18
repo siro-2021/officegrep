@@ -27,6 +27,23 @@ It is cross-platform (Linux, macOS, Windows) and optimized for both Unix shells 
 
 ---
 
+## Differences from Traditional `grep`
+
+While `officegrep` provides familiar `grep` CLI options (`-i`, `-r`, `-v`, `-n`, `-o`, `-w`, `-l`, `-L`, `-c`, `-A`, `-B`, `-C`), it differs from standard GNU `grep` in several key ways designed to optimize workflow across Office spreadsheets and text files:
+
+| Feature / Behavior | Standard GNU `grep` | `officegrep` |
+| :--- | :--- | :--- |
+| **Default Pattern Matching** | Regular Expression (BRE) | **Fixed String / Literal** (use `-E`/`--regex` for regular expressions) |
+| **Supported File Formats** | Plain text files only | **Text (`.txt`, `.md`, `.csv`, `.tsv`) AND Excel (`.xlsx`, `.xlsm`)** |
+| **Output Location Format** | `filename:line_number:content` | **Text**: `filename:line_number:content`<br>**Excel**: `filename (SheetName): CellRef -> CellValue` |
+| **Multi-Keyword OR Search** | Requires `-e pat1 -e pat2` or regex OR | **Native bracket expansion** `[pat1,pat2]` for multi-keyword search |
+| **Excel 2D Context & Extraction**| None | **Filter scope (`--search-column/row`), transpose row/col context (`--output-row/col`)** |
+| **Directory Input (without `-r`)** | Errors (`Is a directory`) | **Searches all top-level files in directory** (`-r` is only needed for subdirectories) |
+| **Default File Exclusions** | None (searches all files) | **Auto-excludes VCS/IDE folders (`.git`, etc.) and OS/Office/editor temp files (`~$*`, `*.tmp`, `*~`, `.DS_Store`)** |
+| **Text Encoding Auto-detection**| Uses system locale (`LANG`) | **Auto-detects UTF-8 → EUC-JP → CP932 → Shift_JIS per file** |
+
+---
+
 ## Installation
 
 ### Recommended: Using `uv`
