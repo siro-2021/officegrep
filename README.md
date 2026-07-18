@@ -177,7 +177,9 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--exclude=PAT` | | Skip files whose base name matches PAT (supports wildcards `*`, `?`). |
 | `--exclude-dir=DIR` | | Skip directories matching DIR. |
 | `--no-default-exclude`| | Disable default exclusions (VCS/IDE directories and OS/Office metadata files). |
+| `--path-separator=SEP`| `--path-sep` | Set path separator for output (`slash` for `/`, `backslash` for `\`, `native` for OS default). |
 | `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |
+
 | `-B NUM` | `--before-context` | Print NUM lines/rows of leading context before matching lines/cells. |
 | `-A NUM` | `--after-context` | Print NUM lines/rows of trailing context after matching lines/cells. |
 | `-C NUM` | `--context` | Print NUM lines/rows of output context. |
