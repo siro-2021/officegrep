@@ -133,6 +133,9 @@ def get_parser():
                         help="Interpret PATTERNS as fixed strings, not regular expressions.")
     parser.add_argument("-l", "--files-with-matches", action="store_true", help="Only print the names of files with matching lines/cells.")
     parser.add_argument("-L", "--files-without-match", action="store_true", help="Only print the names of files that contain no matches.")
+    parser.add_argument("-Z", "--null", action="store_true",
+                        help="Output a zero byte (NUL character) instead of the character that normally follows a file name.")
+
     parser.add_argument("-v", "--invert-match", action="store_true", help="Invert the sense of matching, to select non-matching lines/cells.")
     parser.add_argument("-x", "--line-regexp", action="store_true", help="Force PATTERN to match only whole lines/cell values.")
     parser.add_argument("-h", "--no-filename", action="store_true", help="Suppress the prefixing of file names on output.")
@@ -861,18 +864,25 @@ def load_patterns_from_files(files):
                 
     return patterns
 
-def determine_files_output_mode():
+def determine_files_output_mode(args):
     l_idx = -1
     L_idx = -1
     for idx, arg in enumerate(sys.argv):
-        if arg in ["-l", "--files-with-matches"]:
+        if arg in ["-l", "--files-with-matches"] or (arg.startswith("-") and not arg.startswith("--") and "l" in arg):
             l_idx = idx
-        elif arg in ["-L", "--files-without-match"]:
+        elif arg in ["-L", "--files-without-match"] or (arg.startswith("-") and not arg.startswith("--") and "L" in arg):
             L_idx = idx
             
     if l_idx != -1 or L_idx != -1:
         return "without_match" if L_idx > l_idx else "with_matches"
+
+    if getattr(args, "files_with_matches", False):
+        return "with_matches"
+    if getattr(args, "files_without_match", False):
+        return "without_match"
+
     return "normal"
+
 
 def determine_is_regex(args):
     regex_flags = ["-E", "--extended-regexp", "-P", "--perl-regexp", "--regex"]
@@ -1067,7 +1077,8 @@ def main():
 
     is_multi_file = len(files_to_search) > 1
     args.show_filename = determine_show_filename(is_multi_file)
-    args.files_output_mode = determine_files_output_mode()
+    args.files_output_mode = determine_files_output_mode(args)
+
 
     has_any_match = False
     for fp in files_to_search:
@@ -1084,14 +1095,20 @@ def main():
                 sys.exit(0)
             continue
             
+        end_char = "\0" if args.null else "\n"
         if args.files_output_mode == "with_matches":
             if matched:
                 disp_fp = format_path_separator(fp, args.path_separator)
-                print(colorize(disp_fp, Colors.FILENAME, args.use_color))
+                print(colorize(disp_fp, Colors.FILENAME, args.use_color), end=end_char)
+                if args.null:
+                    sys.stdout.flush()
         elif args.files_output_mode == "without_match":
             if not matched:
                 disp_fp = format_path_separator(fp, args.path_separator)
-                print(colorize(disp_fp, Colors.FILENAME, args.use_color))
+                print(colorize(disp_fp, Colors.FILENAME, args.use_color), end=end_char)
+                if args.null:
+                    sys.stdout.flush()
+
 
                                 
     if has_glob_error:
