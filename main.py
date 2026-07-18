@@ -40,6 +40,15 @@ def format_path_separator(path_str, sep_choice):
         return path_str.replace("/", "\\")
     return path_str
 
+def match_glob(name, pattern, sensitivity="os"):
+    if sensitivity == "sensitive":
+        return fnmatch.fnmatchcase(name, pattern)
+    elif sensitivity == "insensitive":
+        return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+    else:
+        return fnmatch.fnmatch(name, pattern)
+
+
 
 def highlight_matches(line, patterns, use_color):
     if not use_color or not patterns:
@@ -135,6 +144,9 @@ def get_parser():
                         help="Disable default exclusions (VCS/IDE directories and OS/Office metadata files).")
     parser.add_argument("--path-separator", "--path-sep", choices=["slash", "backslash", "native"], default="native",
                         help="Set path separator in output ('slash' for '/', 'backslash' for '\\', 'native' for OS default).")
+    parser.add_argument("--glob-case-sensitivity", "--glob-case", choices=["sensitive", "insensitive", "os"], default="os",
+                        help="Set case sensitivity for glob patterns in --include, --exclude, and --exclude-dir ('sensitive', 'insensitive', or 'os').")
+
 
     
     parser.add_argument("--output-column", default=None,
@@ -718,7 +730,7 @@ def search_excel_file(filepath, patterns, args):
 
     return match_count > 0
 
-def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False):
+def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False, glob_case="os"):
     if not no_default_exclude:
         lower_name = filename.lower()
         if (filename.startswith("~$") or lower_name.endswith(".tmp") or
@@ -734,19 +746,20 @@ def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_de
             return True
             
     for pattern in exclude_patterns:
-        if fnmatch.fnmatch(filename, pattern):
+        if match_glob(filename, pattern, glob_case):
             return True
             
     if include_patterns:
         matched_include = False
         for pattern in include_patterns:
-            if fnmatch.fnmatch(filename, pattern):
+            if match_glob(filename, pattern, glob_case):
                 matched_include = True
                 break
         if not matched_include:
             return True
             
     return False
+
 
 def load_patterns_from_files(files):
     patterns = []
@@ -913,7 +926,7 @@ def main():
         for p in matched_paths:
             norm_p = os.path.normpath(p)
             if os.path.isfile(norm_p):
-                if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude):
+                if not should_exclude(norm_p, os.path.basename(norm_p), args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
                     files_to_search.append(norm_p)
             elif os.path.isdir(norm_p):
                 dir_name = os.path.basename(norm_p)
@@ -921,7 +934,7 @@ def main():
                     continue
                 matched_exclude_dir = False
                 for pattern in args.exclude_dir:
-                    if fnmatch.fnmatch(dir_name, pattern):
+                    if match_glob(dir_name, pattern, args.glob_case_sensitivity):
                         matched_exclude_dir = True
                         break
                 if matched_exclude_dir:
@@ -935,7 +948,7 @@ def main():
                                 continue
                             matched_exclude = False
                             for pattern in args.exclude_dir:
-                                if fnmatch.fnmatch(d, pattern):
+                                if match_glob(d, pattern, args.glob_case_sensitivity):
                                     matched_exclude = True
                                     break
                             if matched_exclude:
@@ -946,13 +959,14 @@ def main():
                         
                         for file in files:
                             full_path = os.path.join(root, file)
-                            if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude):
+                            if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
                                 files_to_search.append(full_path)
                 else:
                     for entry in os.scandir(norm_p):
                         if entry.is_file():
-                            if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude):
+                            if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity):
                                 files_to_search.append(entry.path)
+
 
     if not files_to_search:
         if has_glob_error:
