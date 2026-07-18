@@ -98,6 +98,22 @@ officegrep "[apple,orange,banana]" fruit_list.xlsx
 officegrep "TODO" *.txt *.xlsx
 ```
 
+### 4. Standard Input (STDIN) & Pipeline Search
+
+`officegrep` supports piping from standard input. Omit path arguments or use `-` to search STDIN.
+
+```bash
+# Pipe text stream directly into officegrep
+cat server.log | officegrep "ERROR"
+
+# Search STDIN with filename header (-H)
+cat server.log | officegrep -H "ERROR"
+
+# Search STDIN and local files simultaneously
+cat server.log | officegrep "ERROR" - local_app.log
+```
+
+
 ---
 
 ## Advanced Excel Features
