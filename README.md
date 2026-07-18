@@ -153,7 +153,10 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--version` | | Show program's version number and exit. |
 | `--verbose` | | Display verbose run execution details (encoding info, skipped files, etc.) to stderr. |
 | `-i` | `--ignore-case` | Ignore case distinctions. |
-| `-r` | `--recursive` | Search directories recursively. |
+| `-r` | `--recursive` | Search directories recursively, without following symbolic links. |
+| `-R` | `--dereference-recursive` | Search directories recursively, following all symbolic links. |
+| `--dereference` | | Follow symbolic links in recursive directory searches. |
+
 | `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat pattern as a regular expression. |
 | `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
 | `-l` | `--files-with-matches` | Only print the names of files with matching lines/cells. |
