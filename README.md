@@ -183,6 +183,9 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--path-separator=SEP`| `--path-sep` | Set path separator for output (`slash` for `/`, `backslash` for `\`, `native` for OS default). |
 | `--glob-case-sensitivity=MODE`| `--glob-case` | Set case sensitivity for glob patterns (`sensitive`, `insensitive`, `os`). |
 | `--hidden` | | Include hidden files (filenames starting with '.') in wildcard matching and searches. |
+| `--text-only` | `-I`, `--text-files` | Process only text files (skip Excel and binary files). |
+| `--excel-only` | `--excel-files` | Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files). |
+
 
 
 | `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |

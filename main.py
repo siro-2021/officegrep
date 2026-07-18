@@ -63,6 +63,20 @@ def expand_path_entry(path_entry, glob_case="os", include_hidden=False):
     else:
         return [path_entry]
 
+def classify_file(filepath):
+    _, ext = os.path.splitext(filepath.lower())
+    if ext in [".xlsx", ".xlsm"]:
+        return "EXCEL"
+    try:
+        with open(filepath, "rb") as f:
+            chunk = f.read(8192)
+            if b"\x00" in chunk:
+                return "BINARY"
+            return "TEXT"
+    except Exception:
+        return "BINARY"
+
+
 
 
 
@@ -167,6 +181,11 @@ def get_parser():
                         help="Set case sensitivity for glob patterns in --include, --exclude, and --exclude-dir ('sensitive', 'insensitive', or 'os').")
     parser.add_argument("--hidden", action="store_true",
                         help="Include hidden files (filenames starting with '.') in wildcard matching and directory searches.")
+    parser.add_argument("--text-only", "--text-files", "-I", action="store_true",
+                        help="Process only text files (skip Excel and binary files).")
+    parser.add_argument("--excel-only", "--excel-files", action="store_true",
+                        help="Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files).")
+
 
 
 
@@ -924,15 +943,27 @@ def main():
         sys.exit(2)
 
     def process_file(filepath):
-        _, ext = os.path.splitext(filepath.lower())
-        if ext in [".md", ".txt", ".csv", ".tsv"]:
+        file_type = classify_file(filepath)
+        
+        if args.text_only and file_type != "TEXT":
+            if args.verbose:
+                print(f"[Verbose] Skipped non-text file (--text-only): {filepath}", file=sys.stderr)
+            return False
+            
+        if args.excel_only and file_type != "EXCEL":
+            if args.verbose:
+                print(f"[Verbose] Skipped non-Excel file (--excel-only): {filepath}", file=sys.stderr)
+            return False
+
+        if file_type == "TEXT":
             return search_text_file(filepath, patterns, args)
-        elif ext in [".xlsx", ".xlsm"]:
+        elif file_type == "EXCEL":
             return search_excel_file(filepath, patterns, args)
         else:
             if args.verbose:
-                print(f"[Verbose] Skipped unsupported file: {filepath}", file=sys.stderr)
+                print(f"[Verbose] Skipped binary file: {filepath}", file=sys.stderr)
             return False
+
 
     files_to_search = []
     has_glob_error = False
