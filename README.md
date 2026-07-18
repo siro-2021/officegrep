@@ -177,6 +177,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
 | `-l` | `--files-with-matches` | Only print the names of files with matching lines/cells. |
 | `-L` | `--files-without-match` | Only print the names of files that contain no matches. |
+| `-Z` | `--null` | Output a zero byte (NUL character) after each file name instead of a newline. |
+
 | `-v` | `--invert-match` | Invert the sense of matching to select non-matching lines/cells. |
 | `-x` | `--line-regexp` | Force pattern to match only whole lines/cell values. |
 | `-w` | `--word-regexp` | Force pattern to match only whole words. |
