@@ -190,6 +190,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-h` | `--no-filename` | Suppress the prefixing of file names on output. |
 | `-H` | `--with-filename` | Print the file name for each match (default when searching multiple files). |
 | `-q` | `--quiet` / `--silent` | Quiet mode. Do not write to stdout/stderr. Exit with code 0 if a match is found. |
+| `-s` | `--no-messages` | Suppress error messages about nonexistent or unreadable files. |
+
 | `-m NUM` | `--max-count=NUM` | Stop reading a file after NUM matching lines/cells. |
 | `-f FILE` | `--file=FILE` | Obtain search patterns from FILE, one per line (multiple allowed, OR search). |
 | `-e PATTERN` | `--regexp=PATTERN` | Specify a search pattern (multiple allowed, OR search). |

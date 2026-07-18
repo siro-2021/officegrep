@@ -166,6 +166,9 @@ def get_parser():
                         help="Print NUM columns of output context to the left and right of matching cells.")
     parser.add_argument("-q", "--quiet", "--silent", action="store_true",
                         help="Quiet mode. Do not write anything to standard output. Exit immediately with status 0 if any match is found.")
+    parser.add_argument("-s", "--no-messages", action="store_true",
+                        help="Suppress error messages about nonexistent or unreadable files.")
+
     parser.add_argument("-m", "--max-count", type=int, default=0,
                         help="Stop reading a file after NUM matching lines/cells.")
     parser.add_argument("-f", "--file", action="append", default=[],
@@ -466,9 +469,14 @@ def search_text_file(filepath, patterns, args):
                 content = f.readlines()
                 used_encoding = "utf-8 (fallback)"
         except Exception as e:
-            if args.verbose:
-                print(f"[Verbose] Failed to read {filepath}: {e}", file=sys.stderr)
+            if not args.no_messages:
+                if args.verbose:
+                    print(f"[Verbose] Failed to read {filepath}: {e}", file=sys.stderr)
+                else:
+                    err_str = getattr(e, "strerror", str(e))
+                    print(f"officegrep: {filepath}: {err_str}", file=sys.stderr)
             return False
+
 
     if args.verbose and used_encoding:
         print(f"[Verbose] Decoded {filepath} using {used_encoding}", file=sys.stderr)
@@ -575,9 +583,14 @@ def search_excel_file(filepath, patterns, args):
     try:
         wb = openpyxl.load_workbook(filepath, data_only=True)
     except Exception as e:
-        if args.verbose:
-            print(f"[Verbose] Failed to load Excel file {disp_filepath}: {e}", file=sys.stderr)
+        if not args.no_messages:
+            if args.verbose:
+                print(f"[Verbose] Failed to load Excel file {disp_filepath}: {e}", file=sys.stderr)
+            else:
+                err_str = getattr(e, "strerror", str(e))
+                print(f"officegrep: {disp_filepath}: {err_str}", file=sys.stderr)
         return False
+
 
 
     output_rows = None
@@ -1008,10 +1021,12 @@ def main():
         matched_paths = expand_path_entry(path_entry, glob_case=args.glob_case_sensitivity, include_hidden=args.hidden)
             
         if not matched_paths:
-            if not args.quiet:
-                print(f"Error: No files or directories matched the path/pattern: {path_entry}", file=sys.stderr)
+            if not args.quiet and not args.no_messages:
+                disp_entry = format_path_separator(path_entry, getattr(args, "path_separator", "native"))
+                print(f"officegrep: {disp_entry}: No such file or directory", file=sys.stderr)
             has_glob_error = True
             continue
+
             
         for p in matched_paths:
             if p == "-":
