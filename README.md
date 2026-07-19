@@ -219,6 +219,12 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--glob-case-sensitivity=MODE`| `--glob-case` | Set case sensitivity for glob patterns (`sensitive`, `insensitive`, `os`). |
 
 | `--hidden` | | Include hidden files (filenames starting with '.') in wildcard matching and searches. |
+| `--git-ignore` | `--no-git-ignore` | Respect `.gitignore` files during directory search (enabled by default; use `--no-git-ignore` to disable). |
+| `--max-depth=NUM` | | Descend at most NUM levels of directories during recursive search. |
+| `--relative` | `--relative-path` | Format output file paths relative to current working directory. |
+| `--absolute` | `--absolute-path` | Format output file paths as absolute paths. |
+| `--label=LABEL` | | Use LABEL as the display name for standard input instead of `(standard input)`. |
+| `-z` | `--null-data` | Treat input data as a set of lines, each terminated by a NUL byte (`\0`) instead of a newline. |
 | `--text-only` | `-I`, `--text-files` | Process only text files (skip Excel and binary files). |
 | `--excel-only` | `--excel-files` | Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files). |
 | `--line-buffered` | | Use line buffering on output (flush output immediately after every line/match). |
