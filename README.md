@@ -177,6 +177,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | :--- | :--- | :--- |
 | **General Options** | | |
 | `--help` | | Show this help message and exit. |
+| `--config=FILE` | `--config-file=FILE` | Load configuration options from FILE. |
 | `--version` | | Show program's version number and exit. |
 | `--verbose` | | Display verbose run execution details (encoding info, skipped files, etc.) to stderr. |
 | `-i` | `--ignore-case` | Ignore case distinctions. |
@@ -251,6 +252,36 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--order-by-column` | `--col-order` | Order `--output-row` columns in natural A->Z order instead of placing target cell value first. |
 | `--search-column=COLS`| | Limit search to specified column(s) (e.g., `C`, `C,K`, or `C:K`). |
 | `--search-row=ROWS` | | Limit search to specified row(s) (e.g., `5`, `5,10`, or `5:10`). |
+
+---
+
+## Configuration Files (`.officegreprc`)
+
+`officegrep` supports loading default CLI options from configuration files. By default, it automatically reads configuration files from the following locations (if present):
+
+1. `~/.officegreprc` (User home directory)
+2. `~/.config/officegrep/config` (XDG standard config path)
+3. `./.officegreprc` (Current working directory / repository root)
+
+You can also specify a custom configuration file using `--config` (or `--config-file`):
+
+```bash
+officegrep --config /path/to/my_config.conf "search_term" ./
+```
+
+### Example `.officegreprc`
+
+```ini
+# ~/.officegreprc
+ignore-case = true
+path-separator = slash
+git-ignore = true
+exclude = *.log
+exclude-dir = node_modules
+exclude-dir = .venv
+```
+
+Command line arguments specified at runtime always override options set in configuration files.
 
 ---
 
