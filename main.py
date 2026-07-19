@@ -192,6 +192,9 @@ def get_parser():
                         help="Process only text files (skip Excel and binary files).")
     parser.add_argument("--excel-only", "--excel-files", action="store_true",
                         help="Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files).")
+    parser.add_argument("--line-buffered", action="store_true",
+                        help="Use line buffering on output (flush output immediately after every line or match).")
+
 
 
 
@@ -436,11 +439,11 @@ def search_text_lines(content, display_name, patterns, args):
         else:
             print(f"{filepath_colored}{sep_colon}{match_count}")
 
-    if args.verbose and match_count == 0:
-        print(f"[Verbose] No matches found in: {disp_filepath}", file=sys.stderr)
-
+    if getattr(args, "line_buffered", False):
+        sys.stdout.flush()
 
     return match_count > 0
+
 
 def search_text_file(filepath, patterns, args):
     disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
@@ -946,7 +949,15 @@ def main():
     args.show_location = determine_show_location(args)
     args.use_color = should_use_color(args.color)
 
+    if args.line_buffered:
+        try:
+            if hasattr(sys.stdout, "reconfigure"):
+                sys.stdout.reconfigure(line_buffering=True)
+        except Exception:
+            pass
+
     if not args.path:
+
         args.path = ["-"]
 
 

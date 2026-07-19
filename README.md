@@ -203,6 +203,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--hidden` | | Include hidden files (filenames starting with '.') in wildcard matching and searches. |
 | `--text-only` | `-I`, `--text-files` | Process only text files (skip Excel and binary files). |
 | `--excel-only` | `--excel-files` | Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files). |
+| `--line-buffered` | | Use line buffering on output (flush output immediately after every line/match). |
+
 
 
 
