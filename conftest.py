@@ -5,11 +5,13 @@ import tempfile
 import pytest
 import openpyxl
 
+MAIN_PY_PATH = os.path.abspath("main.py")
+
 @pytest.fixture
 def cli_runner():
     """Helper fixture to run main.py with specified CLI arguments."""
     def _run(args, input_str=None, cwd=None):
-        cmd = [sys.executable, "main.py"] + args
+        cmd = [sys.executable, MAIN_PY_PATH] + args
         work_dir = cwd if cwd else os.getcwd()
         proc = subprocess.run(
             cmd,
