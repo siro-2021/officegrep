@@ -318,9 +318,11 @@ def get_parser():
     parser = configargparse.ArgumentParser(
         prog="officegrep",
         description="Search text and Excel files for a pattern, like grep, with location info.",
+        default_config_files=['.officegreprc'],
         formatter_class=configargparse.ArgumentDefaultsHelpFormatter,
         add_help=False
     )
+    parser.add_argument("--config", is_config_file=True, help="config file path")
     parser.add_argument("--help", action="help", help="show this help message and exit")
     parser.add_argument("pattern", metavar="PATTERN", nargs="?", default=None,
                         help="The string or regex pattern to search for. Can specify multiple patterns for OR search wrapped in brackets, e.g. '[pattern1,pattern2]'.")
