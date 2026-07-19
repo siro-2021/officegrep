@@ -5,6 +5,7 @@ import re
 import fnmatch
 import glob
 
+import locale
 from pathlib import PurePath
 import configargparse
 import openpyxl
@@ -148,8 +149,73 @@ def should_exclude_sheet(sheet_name, include_sheets, exclude_sheets, glob_case="
             return True
     return False
 
-def format_path_separator(path_str, sep_choice):
-    if not path_str or sep_choice == "native":
+class GitIgnoreMatcher:
+    def __init__(self, root_dir, rules):
+        self.root_dir = normalize_path(os.path.abspath(root_dir))
+        self.rules = rules  # list of (pattern, is_negation, is_dir_only)
+
+    @classmethod
+    def parse_file(cls, gitignore_path):
+        rules = []
+        try:
+            with open(gitignore_path, "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    is_negation = False
+                    if line.startswith("!"):
+                        is_negation = True
+                        line = line[1:].strip()
+                    if not line:
+                        continue
+                    is_dir_only = line.endswith("/")
+                    if is_dir_only:
+                        line = line[:-1]
+                    rules.append((line, is_negation, is_dir_only))
+        except Exception:
+            pass
+        return cls(os.path.dirname(gitignore_path), rules)
+
+    def matches(self, filepath, is_dir=False):
+        norm_fp = normalize_path(os.path.abspath(filepath))
+        if not norm_fp.startswith(self.root_dir):
+            return None
+        rel_p = norm_fp[len(self.root_dir):].lstrip("/")
+        if not rel_p:
+            return None
+        
+        ignored = None
+        base_name = os.path.basename(rel_p)
+        for pattern, is_negation, is_dir_only in self.rules:
+            if is_dir_only and not is_dir:
+                continue
+            matched = False
+            if "/" in pattern:
+                norm_pat = pattern.lstrip("/")
+                if match_glob(rel_p, norm_pat, sensitivity="os") or match_glob(rel_p, f"*/{norm_pat}", sensitivity="os"):
+                    matched = True
+            else:
+                if match_glob(base_name, pattern, sensitivity="os") or match_glob(rel_p, pattern, sensitivity="os"):
+                    matched = True
+            if matched:
+                ignored = not is_negation
+        return ignored
+
+def format_path_separator(path_str, sep_choice="native", relative=False, absolute=False):
+    if not path_str or path_str == "-" or path_str.startswith("("):
+        return path_str
+    if relative:
+        try:
+            path_str = os.path.relpath(path_str)
+        except Exception:
+            pass
+    elif absolute:
+        try:
+            path_str = os.path.abspath(path_str)
+        except Exception:
+            pass
+    if sep_choice == "native":
         return path_str
     if path_str.startswith("\\\\") or path_str.startswith("//"):
         if sep_choice in ("slash", "/"):
@@ -161,6 +227,14 @@ def format_path_separator(path_str, sep_choice):
     elif sep_choice in ("backslash", "\\"):
         return path_str.replace("/", "\\")
     return path_str
+
+def format_display_path(path_str, args):
+    if not args:
+        return format_path_separator(path_str)
+    sep_choice = getattr(args, "path_separator", "native")
+    relative = getattr(args, "relative", False) or getattr(args, "relative_path", False)
+    absolute = getattr(args, "absolute", False) or getattr(args, "absolute_path", False)
+    return format_path_separator(path_str, sep_choice=sep_choice, relative=relative, absolute=absolute)
 
 def normalize_path(path_str):
     if not path_str:
@@ -354,12 +428,21 @@ def get_parser():
                         help="Search only Excel worksheets matching PATTERN (supports wildcards * and ?). Can be specified multiple times.")
     parser.add_argument("--exclude-sheet", action="append", default=[],
                         help="Skip Excel worksheets matching PATTERN (supports wildcards * and ?). Can be specified multiple times.")
+    parser.add_argument("--relative", "--relative-path", action="store_true",
+                        help="Format output file paths relative to current working directory.")
+    parser.add_argument("--absolute", "--absolute-path", action="store_true",
+                        help="Format output file paths as absolute paths.")
+    parser.add_argument("--label", default=None,
+                        help="Use LABEL as the display name for standard input.")
+    parser.add_argument("-z", "--null-data", action="store_true",
+                        help="Treat input data as a set of lines, each terminated by a NUL byte instead of a newline.")
+    parser.add_argument("--max-depth", type=int, default=None,
+                        help="Descend at most NUM levels of directories.")
+    parser.add_argument("--git-ignore", action="store_true", dest="git_ignore", default=True,
+                        help="Respect .gitignore files during directory search (enabled by default).")
+    parser.add_argument("--no-git-ignore", action="store_false", dest="git_ignore",
+                        help="Do not respect .gitignore files during directory search.")
 
-
-
-
-
-    
     parser.add_argument("--output-column", default=None,
                         help="Output the column containing the match transposed (Excel xlsx/xlsm only). Takes rows (e.g. 5, 5,10, or 5:10).")
     parser.add_argument("--output-row", default=None,
@@ -471,14 +554,14 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
     return patterns
 
 def search_text_lines(content, display_name, patterns, args):
-    disp_filepath = format_path_separator(display_name, getattr(args, "path_separator", "native"))
+    disp_filepath = format_display_path(display_name, args)
     match_count = 0
     matched_indices = []
     line_matches = {}
     max_len = getattr(args, "max_line_length", 0)
     
     for line_num, line in enumerate(content, start=1):
-        clean_line = line.rstrip("\r\n")
+        clean_line = line.rstrip("\r\n\0")
         
         if args.only_matching:
             matches = []
@@ -543,7 +626,7 @@ def search_text_lines(content, display_name, patterns, args):
                         print(colorize(group_sep, Colors.SEPARATOR, args.use_color))
                     
                 is_match_line = to_print[idx]
-                clean_line = truncate_text(content[idx - 1].rstrip("\r\n"), max_len)
+                clean_line = truncate_text(content[idx - 1].rstrip("\r\n\0"), max_len)
                 
                 sep = sep_colon if is_match_line else sep_dash
                 parts = []
@@ -583,7 +666,7 @@ def search_text_lines(content, display_name, patterns, args):
                     parts.append(colorize(str(idx), Colors.LOCATION, args.use_color))
                 prefix = sep_colon.join(parts) + sep_colon if parts else ""
                 
-                clean_line = truncate_text(content[idx - 1].rstrip("\r\n"), max_len)
+                clean_line = truncate_text(content[idx - 1].rstrip("\r\n\0"), max_len)
                 if args.only_matching:
                     for matched_text in line_matches[idx]:
                         matched_text = truncate_text(matched_text, max_len)
@@ -619,21 +702,29 @@ def search_text_lines(content, display_name, patterns, args):
 
 
 def search_text_file(filepath, patterns, args):
-    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
+    disp_filepath = format_display_path(filepath, args)
     if args.verbose:
         print(f"[Verbose] Searching text file: {disp_filepath}", file=sys.stderr)
         
-    if getattr(args, "encoding", None):
+    if getattr(args, "encoding", None) and args.encoding != "auto":
         encodings = [args.encoding]
     else:
-        encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
+        preferred = locale.getpreferredencoding(False) if hasattr(locale, "getpreferredencoding") else None
+        encodings = ["utf-8-sig", "utf-8", "utf-16", "cp932", "euc-jp", "shift_jis"]
+        if preferred and preferred.lower() not in [e.lower() for e in encodings]:
+            encodings.append(preferred)
+
     content = None
     used_encoding = None
     
     for enc in encodings:
         try:
             with open(filepath, "r", encoding=enc) as f:
-                content = f.readlines()
+                if getattr(args, "null_data", False):
+                    text = f.read()
+                    content = text.split("\0")
+                else:
+                    content = f.readlines()
                 used_encoding = enc
                 break
         except UnicodeDecodeError:
@@ -641,9 +732,13 @@ def search_text_file(filepath, patterns, args):
             
     if content is None:
         try:
-            with open(filepath, "r", encoding="utf-8", errors="replace") as f:
-                content = f.readlines()
-                used_encoding = "utf-8 (fallback)"
+            with open(filepath, "r", encoding="utf-8-sig", errors="replace") as f:
+                if getattr(args, "null_data", False):
+                    text = f.read()
+                    content = text.split("\0")
+                else:
+                    content = f.readlines()
+                used_encoding = "utf-8-sig (fallback)"
         except Exception as e:
             if not args.no_messages:
                 if args.verbose:
@@ -653,15 +748,15 @@ def search_text_file(filepath, patterns, args):
                     print(f"officegrep: {filepath}: {err_str}", file=sys.stderr)
             return False
 
-
     if args.verbose and used_encoding:
         print(f"[Verbose] Decoded {filepath} using {used_encoding}", file=sys.stderr)
 
     return search_text_lines(content, filepath, patterns, args)
 
 def search_stdin(patterns, args):
+    stdin_label = getattr(args, "label", None) or "(standard input)"
     if args.verbose:
-        print("[Verbose] Searching standard input", file=sys.stderr)
+        print(f"[Verbose] Searching standard input ({stdin_label})", file=sys.stderr)
     raw_data = None
     try:
         if hasattr(sys.stdin, "buffer"):
@@ -671,36 +766,44 @@ def search_stdin(patterns, args):
 
     if raw_data is not None and len(raw_data) > 0:
         if getattr(args, "stdin_encoding", None):
-            try:
-                text = raw_data.decode(args.stdin_encoding, errors="replace")
-                content = text.splitlines(keepends=True)
-            except Exception:
-                text = raw_data.decode("utf-8", errors="replace")
-                content = text.splitlines(keepends=True)
+            encodings = [args.stdin_encoding]
+        elif getattr(args, "encoding", None) and args.encoding != "auto":
+            encodings = [args.encoding]
         else:
-            encodings = ["utf-8", "utf-16", "cp932", "euc-jp", "shift_jis"]
-            content = None
-            for enc in encodings:
-                try:
-                    text = raw_data.decode(enc)
+            encodings = ["utf-8-sig", "utf-8", "utf-16", "cp932", "euc-jp", "shift_jis"]
+
+        content = None
+        for enc in encodings:
+            try:
+                text = raw_data.decode(enc)
+                if getattr(args, "null_data", False):
+                    content = text.split("\0")
+                else:
                     content = text.splitlines(keepends=True)
-                    break
-                except UnicodeDecodeError:
-                    continue
-            if content is None:
-                text = raw_data.decode("utf-8", errors="replace")
+                break
+            except UnicodeDecodeError:
+                continue
+        if content is None:
+            text = raw_data.decode("utf-8-sig", errors="replace")
+            if getattr(args, "null_data", False):
+                content = text.split("\0")
+            else:
                 content = text.splitlines(keepends=True)
     else:
         try:
             if hasattr(sys.stdin, "reconfigure"):
                 sys.stdin.reconfigure(errors="replace")
-            content = sys.stdin.readlines()
+            if getattr(args, "null_data", False):
+                text = sys.stdin.read()
+                content = text.split("\0")
+            else:
+                content = sys.stdin.readlines()
         except Exception as e:
             if args.verbose:
                 print(f"[Verbose] Failed to read standard input: {e}", file=sys.stderr)
             return False
 
-    return search_text_lines(content, "(standard input)", patterns, args)
+    return search_text_lines(content, stdin_label, patterns, args)
 
 
 def format_value(val):
@@ -770,7 +873,7 @@ def format_row_context(sheet, hit_r_idx, hit_c_idx, target_cols, hit_val_colored
         return f"{hit_val_colored}{sep_pipe}{extra_str}"
 
 def search_excel_file(filepath, patterns, args):
-    disp_filepath = format_path_separator(filepath, getattr(args, "path_separator", "native"))
+    disp_filepath = format_display_path(filepath, args)
     if args.verbose:
         print(f"[Verbose] Searching Excel file: {disp_filepath}", file=sys.stderr)
         
@@ -1202,7 +1305,7 @@ def main():
                 print(f"[Verbose] Skipped non-Excel file (--excel-only): {filepath}", file=sys.stderr)
             return False
 
-        if file_type == "TEXT":
+        if file_type == "TEXT" or (file_type == "BINARY" and getattr(args, "null_data", False)):
             return search_text_file(filepath, patterns, args)
         elif file_type == "EXCEL":
             return search_excel_file(filepath, patterns, args)
@@ -1250,7 +1353,44 @@ def main():
                     continue
                 elif dir_action == "recurse":
                     follow_links = args.dereference_recursive or args.dereference
+                    visited_dirs = set()
+                    
                     for root, dirs, files in os.walk(norm_p, followlinks=follow_links):
+                        try:
+                            real_root = os.path.realpath(root)
+                        except Exception:
+                            real_root = os.path.abspath(root)
+                            
+                        if real_root in visited_dirs:
+                            dirs.clear()
+                            continue
+                        visited_dirs.add(real_root)
+
+                        try:
+                            rel_from_start = os.path.relpath(root, norm_p)
+                        except Exception:
+                            rel_from_start = "."
+                        depth = 0 if rel_from_start == "." else len(PurePath(rel_from_start).parts)
+
+                        if getattr(args, "max_depth", None) is not None and depth >= args.max_depth:
+                            dirs.clear()
+                            if depth > 0:
+                                continue
+
+                        gitignore_matchers = []
+                        if getattr(args, "git_ignore", True):
+                            curr = os.path.abspath(root)
+                            start_abs = os.path.abspath(norm_p)
+                            check_dir = curr
+                            while True:
+                                gi_file = os.path.join(check_dir, ".gitignore")
+                                if os.path.isfile(gi_file):
+                                    gitignore_matchers.append(GitIgnoreMatcher.parse_file(gi_file))
+                                parent_dir = os.path.dirname(check_dir)
+                                if check_dir == start_abs or parent_dir == check_dir:
+                                    break
+                                check_dir = parent_dir
+
                         pruned_dirs = []
                         for d in dirs:
                             full_d = os.path.join(root, d)
@@ -1264,17 +1404,38 @@ def main():
                                     break
                             if matched_exclude:
                                 continue
+                                
+                            if gitignore_matchers:
+                                gi_ignored = False
+                                for m in gitignore_matchers:
+                                    res = m.matches(full_d, is_dir=True)
+                                    if res is not None:
+                                        gi_ignored = res
+                                        break
+                                if gi_ignored:
+                                    continue
+
                             pruned_dirs.append(d)
                         
                         dirs[:] = pruned_dirs
                         
                         for file in files:
                             full_path = os.path.join(root, file)
+                            if gitignore_matchers:
+                                gi_ignored = False
+                                for m in gitignore_matchers:
+                                    res = m.matches(full_path, is_dir=False)
+                                    if res is not None:
+                                        gi_ignored = res
+                                        break
+                                if gi_ignored:
+                                    continue
+
                             if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                                 files_to_search.append(full_path)
                 elif dir_action == "read":
                     if not args.no_messages and not args.quiet:
-                        disp_p = format_path_separator(p, getattr(args, "path_separator", "native"))
+                        disp_p = format_display_path(p, args)
                         print(f"officegrep: {disp_p}: Is a directory", file=sys.stderr)
                     for entry in os.scandir(norm_p):
                         if entry.is_file():
@@ -1314,13 +1475,13 @@ def main():
         end_char = "\0" if args.null else "\n"
         if args.files_output_mode == "with_matches":
             if matched:
-                disp_fp = format_path_separator(fp, args.path_separator)
+                disp_fp = format_display_path(fp, args)
                 print(colorize(disp_fp, Colors.FILENAME, args.use_color), end=end_char)
                 if args.null:
                     sys.stdout.flush()
         elif args.files_output_mode == "without_match":
             if not matched:
-                disp_fp = format_path_separator(fp, args.path_separator)
+                disp_fp = format_display_path(fp, args)
                 print(colorize(disp_fp, Colors.FILENAME, args.use_color), end=end_char)
                 if args.null:
                     sys.stdout.flush()
