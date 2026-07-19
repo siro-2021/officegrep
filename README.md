@@ -35,7 +35,8 @@ While `officegrep` provides familiar `grep` CLI options (`-i`, `-r`, `-v`, `-n`,
 | :--- | :--- | :--- |
 | **Default Pattern Matching** | Regular Expression (BRE) | **Fixed String / Literal** (use `-E`/`--regex` for regular expressions) |
 | **Supported File Formats** | Plain text files only | **Text (`.txt`, `.md`, `.csv`, `.tsv`) AND Excel (`.xlsx`, `.xlsm`)** |
-| **Output Location Format** | `filename:line_number:content` | **Text**: `filename:line_number:content`<br>**Excel**: `filename (SheetName): CellRef -> CellValue` |
+| **Output Location Format** | `filename:line_number:content` | **Text**: `filename:line_number:content`<br>**Excel**: `filename:sheetname:cellref: cell_value` |
+
 | **Multi-Keyword OR Search** | Requires `-e pat1 -e pat2` or regex OR | **Native bracket expansion** `[pat1,pat2]` for multi-keyword search |
 | **Excel 2D Context & Extraction**| None | **Filter scope (`--search-column/row`), transpose row/col context (`--output-row/col`)** |
 | **Directory Input (without `-r`)** | Errors (`Is a directory`) | **Searches all top-level files in directory** (`-r` is only needed for subdirectories) |
@@ -137,14 +138,24 @@ Allows you to display values from specific columns (or rows) in the same row (or
 ```bash
 # Show columns C and K for the row where "Smith" was found
 officegrep "Smith" --output-row "C,K" employee_list.xlsx
+# Example output (default: target cell first):
+# employee_list.xlsx:Sheet1:F3: Smith | C3: Sales | K3: Tokyo HQ
+
+# Order output row context in natural A->Z column order:
+officegrep "Smith" --output-row "C,K" --order-by-column employee_list.xlsx
 # Example output:
-# employee_list.xlsx (Sheet1): Row 3 (C): [Sales] | F3 -> Smith | Row 3 (K): [Tokyo HQ]
+# employee_list.xlsx:Sheet1:F3: C3: Sales | F3: Smith | K3: Tokyo HQ
 ```
 
 ```bash
-# Show rows 5 to 10 for the column where "Product A" was found
+# Show rows 5 to 10 for the column where "Product A" was found (multiline output)
 officegrep "Product A" --output-column "5:10" sales.xlsx
+# Example output:
+# sales.xlsx:Sheet1:A1: Product A
+# sales.xlsx:Sheet1:A5- Val5
+# sales.xlsx:Sheet1:A6- Val6
 ```
+
 
 ### 3. Restrict Search Scope
 
@@ -216,10 +227,11 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--before-col=NUM` | | Print NUM columns of leading context to the left of matching cells. |
 | `--after-col=NUM` | | Print NUM columns of trailing context to the right of matching cells. |
 | `--col-context=NUM` | | Print NUM columns of output context to the left and right of matching cells. |
+| `--output-column=ROWS`| | Output specified row(s) in the same column as matching cells. |
+| `--output-row=COLS` | | Output specified column(s) in the same row as matching cells. |
+| `--order-by-column` | `--col-order` | Order `--output-row` columns in natural A->Z order instead of placing target cell value first. |
 | `--search-column=COLS`| | Limit search to specified column(s) (e.g., `C`, `C,K`, or `C:K`). |
 | `--search-row=ROWS` | | Limit search to specified row(s) (e.g., `5`, `5,10`, or `5:10`). |
-| `--output-column=ROWS`| | Output the column containing the match transposed (e.g., `5`, `5:10`). |
-| `--output-row=COLS` | | Output the row containing the match (e.g., `C`, `C:K`). |
 
 ---
 
