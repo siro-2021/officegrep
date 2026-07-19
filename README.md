@@ -39,9 +39,9 @@ While `officegrep` provides familiar `grep` CLI options (`-i`, `-r`, `-v`, `-n`,
 
 | **Multi-Keyword OR Search** | Requires `-e pat1 -e pat2` or regex OR | **Native bracket expansion** `[pat1,pat2]` for multi-keyword search |
 | **Excel 2D Context & Extraction**| None | **Filter scope (`--search-column/row`), transpose row/col context (`--output-row/col`)** |
-| **Directory Input (without `-r`)** | Errors (`Is a directory`) | **Searches all top-level files in directory** (`-r` is only needed for subdirectories) |
-| **Default File Exclusions** | None (searches all files) | **Auto-excludes VCS/IDE folders (`.git`, etc.) and OS/Office/editor temp files (`~$*`, `*.tmp`, `*~`, `.DS_Store`)** |
-| **Text Encoding Auto-detection**| Uses system locale (`LANG`) | **Auto-detects UTF-8 → EUC-JP → CP932 → Shift_JIS per file** |
+| **Directory Input (without `-r`)** | Errors (`Is a directory`) | **Prints warning (`Is a directory`) & searches top-level files** (use `-r` / `-d recurse` for subdirectories) |
+| **Default File Exclusions** | None (searches all files) | **Auto-excludes VCS/IDE folders (`.git`, etc.), OS/Office/editor temp files, and `.gitignore` rules by default** |
+| **Text Encoding Auto-detection**| Uses system locale (`LANG`) | **Auto-detects UTF-8 (with BOM) → UTF-16 → CP932 → EUC-JP → Shift_JIS per file** |
 
 ---
 
@@ -152,8 +152,8 @@ officegrep "Smith" --output-row "C,K" --order-by-column employee_list.xlsx
 officegrep "Product A" --output-column "5:10" sales.xlsx
 # Example output:
 # sales.xlsx:Sheet1:A1: Product A
-# sales.xlsx:Sheet1:A5- Val5
-# sales.xlsx:Sheet1:A6- Val6
+# sales.xlsx:Sheet1-A5- Val5
+# sales.xlsx:Sheet1-A6- Val6
 ```
 
 
@@ -184,6 +184,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-r` | `--recursive` | Search directories recursively, without following symbolic links. |
 | `-R` | `--dereference-recursive` | Search directories recursively, following all symbolic links. |
 | `--dereference` | | Follow symbolic links in recursive directory searches. |
+| `-d ACTION` | `--directories=ACTION` | Analyze directories: `read` (searches top-level files; default), `recurse`, or `skip`. |
+| `-T` | `--initial-tab` | Make tabs line up for visual alignment. |
 | `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat pattern as a regular expression. |
 | `-G` | `--basic-regexp` | Interpret pattern as a POSIX Basic Regular Expression (BRE). |
 | `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
@@ -208,6 +210,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-M NUM` | `--max-line-length=NUM`, `--max-columns` | Truncate printed line/cell text if longer than NUM characters. |
 | `-f FILE` | `--file=FILE` | Obtain search patterns from FILE, one per line (multiple allowed, OR search). |
 | `--files-from=FILE` | | Read target file list from FILE (use '-' for STDIN). |
+| `--encoding=ENC` | | Specify text file encoding (e.g., `utf-8`, `cp932`, `euc-jp`), overriding auto-detection. |
 | `--stdin-encoding=ENC`| | Specify text encoding for standard input (e.g., `utf-8`, `cp932`, `utf-16le`). |
 | `-e PATTERN` | `--regexp=PATTERN` | Specify a search pattern (multiple allowed, OR search). |
 | `--regex-e=PATTERN` | | Interpret this pattern as regex, regardless of the global `--regex` flag. |
@@ -235,9 +238,9 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 
 | `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |
 
-| `-B NUM` | `--before-context` | Print NUM lines/rows of leading context before matching lines/cells. |
-| `-A NUM` | `--after-context` | Print NUM lines/rows of trailing context after matching lines/cells. |
-| `-C NUM` | `--context` | Print NUM lines/rows of output context. |
+| `-B NUM` | `--before-context`, `--before-row` | Print NUM lines/rows of leading context before matching lines/cells. |
+| `-A NUM` | `--after-context`, `--after-row` | Print NUM lines/rows of trailing context after matching lines/cells. |
+| `-C NUM` | `--context`, `--row-context` | Print NUM lines/rows of output context. |
 | `--group-separator=SEP`| | Set group separator string for context lines (default: `--`). |
 | `--no-group-separator` | | Do not print group separators between context blocks. |
 | **Excel Options** | | |
@@ -290,6 +293,7 @@ Command line arguments specified at runtime always override options set in confi
 Unless `--no-default-exclude` is specified, the following files and directories are automatically excluded from the search:
 
 - **Metadata and Temporary Files**:
+  - Hidden files (filenames starting with `.`) and Windows Hidden/System files (unless `--hidden` is passed).
   - `~$*` (Office temporary/owner files)
   - `*.tmp`
   - `*~`, `*.swp`, `*.swo`, `.#*` (Linux/Vim/Emacs temporary and swap files)
@@ -298,6 +302,8 @@ Unless `--no-default-exclude` is specified, the following files and directories 
   - `desktop.ini`
 - **Version Control & IDE Settings**:
   - `.git`, `.svn`, `.idea`, `.zed`
+- **Git Ignore Rules**:
+  - Respects `.gitignore` files in directory searches by default (can be disabled with `--no-git-ignore`).
 
 ---
 
