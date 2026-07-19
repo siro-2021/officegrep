@@ -64,6 +64,9 @@ def should_use_color(color_arg):
         return True
     if os.environ.get("NO_COLOR"):
         return False
+    if os.environ.get("FORCE_COLOR") not in (None, "", "0", "false", "FALSE") or \
+       os.environ.get("CLICOLOR_FORCE") not in (None, "", "0", "false", "FALSE"):
+        return True
     return sys.stdout.isatty()
 
 def colorize(text, color_code, use_color):
@@ -81,10 +84,78 @@ def configure_output_newline(newline_option):
     except Exception:
         pass
 
-def format_path_separator(path_str, sep_choice):
+def to_windows_long_path(path_str):
+    if os.name != "nt" or not path_str or path_str == "-":
+        return path_str
+    if path_str.startswith("\\\\?\\") or path_str.startswith("//?/"):
+        return path_str
+    try:
+        abs_p = os.path.abspath(path_str)
+        if len(abs_p) >= 240:
+            if abs_p.startswith("\\\\"):
+                return "\\\\?\\UNC\\" + abs_p[2:]
+            else:
+                return "\\\\?\\" + abs_p
+    except Exception:
+        pass
+    return path_str
 
+def truncate_text(text, max_len):
+    if max_len > 0 and text and len(text) > max_len:
+        return text[:max_len] + "..."
+    return text
+
+def convert_bre_to_python_regex(pat):
+    result = []
+    i = 0
+    n = len(pat)
+    while i < n:
+        c = pat[i]
+        if c == "\\":
+            if i + 1 < n:
+                nxt = pat[i+1]
+                if nxt in ("+", "?", "|", "(", ")", "{", "}"):
+                    result.append(nxt)
+                    i += 2
+                    continue
+                else:
+                    result.append("\\" + nxt)
+                    i += 2
+                    continue
+            else:
+                result.append("\\\\")
+                i += 1
+                continue
+        elif c in ("+", "?", "|", "(", ")", "{", "}"):
+            result.append("\\" + c)
+            i += 1
+        else:
+            result.append(c)
+            i += 1
+    return "".join(result)
+
+def should_exclude_sheet(sheet_name, include_sheets, exclude_sheets, glob_case="os"):
+    for pat in exclude_sheets:
+        if match_glob(sheet_name, pat, glob_case):
+            return True
+    if include_sheets:
+        matched = False
+        for pat in include_sheets:
+            if match_glob(sheet_name, pat, glob_case):
+                matched = True
+                break
+        if not matched:
+            return True
+    return False
+
+def format_path_separator(path_str, sep_choice):
     if not path_str or sep_choice == "native":
         return path_str
+    if path_str.startswith("\\\\") or path_str.startswith("//"):
+        if sep_choice in ("slash", "/"):
+            return "//" + path_str[2:].replace("\\", "/")
+        elif sep_choice in ("backslash", "\\"):
+            return "\\\\" + path_str[2:].replace("/", "\\")
     if sep_choice in ("slash", "/"):
         return path_str.replace("\\", "/")
     elif sep_choice in ("backslash", "\\"):
@@ -94,6 +165,8 @@ def format_path_separator(path_str, sep_choice):
 def normalize_path(path_str):
     if not path_str:
         return path_str
+    if path_str.startswith("\\\\") or path_str.startswith("//"):
+        return "//" + path_str[2:].replace("\\", "/")
     return path_str.replace("\\", "/")
 
 def match_glob(name, pattern, sensitivity="os"):
@@ -265,6 +338,22 @@ def get_parser():
                         help="Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files).")
     parser.add_argument("--line-buffered", action="store_true",
                         help="Use line buffering on output (flush output immediately after every line or match).")
+    parser.add_argument("--stdin-encoding", default=None,
+                        help="Specify text encoding for standard input (e.g. utf-8, cp932, utf-16le). Overrides default encoding autodetection.")
+    parser.add_argument("--files-from", default=None,
+                        help="Read target file list from FILE (use '-' for standard input).")
+    parser.add_argument("-M", "--max-line-length", "--max-columns", type=int, default=0,
+                        help="Truncate printed line/cell text if longer than NUM characters.")
+    parser.add_argument("--group-separator", default="--",
+                        help="Set group separator string for context lines (default: '--').")
+    parser.add_argument("--no-group-separator", action="store_true",
+                        help="Do not print group separators between context blocks.")
+    parser.add_argument("-G", "--basic-regexp", action="store_true",
+                        help="Interpret pattern as a POSIX Basic Regular Expression (BRE).")
+    parser.add_argument("--sheet", action="append", default=[],
+                        help="Search only Excel worksheets matching PATTERN (supports wildcards * and ?). Can be specified multiple times.")
+    parser.add_argument("--exclude-sheet", action="append", default=[],
+                        help="Skip Excel worksheets matching PATTERN (supports wildcards * and ?). Can be specified multiple times.")
 
 
 
@@ -346,11 +435,11 @@ def parse_search_rows(row_str, arg_name="--search-row"):
                 sys.exit(1)
     return rows
 
-def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, word_regexp=False):
+def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, word_regexp=False, is_bre=False):
     if isinstance(pattern_input, list):
         raw_patterns = pattern_input
     else:
-        if not is_regex and pattern_input.startswith('[') and pattern_input.endswith(']'):
+        if not is_regex and not is_bre and pattern_input.startswith('[') and pattern_input.endswith(']'):
             raw_patterns = pattern_input[1:-1].split(',')
         else:
             raw_patterns = [pattern_input]
@@ -359,7 +448,9 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
     flags = re.IGNORECASE if ignore_case else 0
     for p in raw_patterns:
         p_stripped = p.strip()
-        if is_regex:
+        if is_bre:
+            pattern_str = convert_bre_to_python_regex(p_stripped)
+        elif is_regex:
             pattern_str = p_stripped
         else:
             pattern_str = re.escape(p_stripped)
@@ -384,6 +475,7 @@ def search_text_lines(content, display_name, patterns, args):
     match_count = 0
     matched_indices = []
     line_matches = {}
+    max_len = getattr(args, "max_line_length", 0)
     
     for line_num, line in enumerate(content, start=1):
         clean_line = line.rstrip("\r\n")
@@ -446,10 +538,12 @@ def search_text_lines(content, display_name, patterns, args):
             sorted_indices = sorted(to_print.keys())
             for idx in sorted_indices:
                 if last_printed > 0 and idx > last_printed + 1:
-                    print(colorize("--", Colors.SEPARATOR, args.use_color))
+                    if not getattr(args, "no_group_separator", False):
+                        group_sep = getattr(args, "group_separator", "--")
+                        print(colorize(group_sep, Colors.SEPARATOR, args.use_color))
                     
                 is_match_line = to_print[idx]
-                clean_line = content[idx - 1].rstrip("\r\n")
+                clean_line = truncate_text(content[idx - 1].rstrip("\r\n"), max_len)
                 
                 sep = sep_colon if is_match_line else sep_dash
                 parts = []
@@ -462,6 +556,7 @@ def search_text_lines(content, display_name, patterns, args):
                 if is_match_line:
                     if args.only_matching:
                         for matched_text in line_matches[idx]:
+                            matched_text = truncate_text(matched_text, max_len)
                             matched_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                             if args.location_only:
                                 print(prefix.rstrip(":-\t"))
@@ -488,15 +583,16 @@ def search_text_lines(content, display_name, patterns, args):
                     parts.append(colorize(str(idx), Colors.LOCATION, args.use_color))
                 prefix = sep_colon.join(parts) + sep_colon if parts else ""
                 
+                clean_line = truncate_text(content[idx - 1].rstrip("\r\n"), max_len)
                 if args.only_matching:
                     for matched_text in line_matches[idx]:
+                        matched_text = truncate_text(matched_text, max_len)
                         matched_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                         if args.location_only:
                             print(prefix.rstrip(":"))
                         else:
                             print(f"{prefix}{matched_colored}")
                 else:
-                    clean_line = content[idx - 1].rstrip("\r\n")
                     line_disp = highlight_matches(clean_line, patterns, args.use_color)
                     if args.location_only:
                         print(prefix.rstrip(":"))
@@ -566,18 +662,43 @@ def search_text_file(filepath, patterns, args):
 def search_stdin(patterns, args):
     if args.verbose:
         print("[Verbose] Searching standard input", file=sys.stderr)
+    raw_data = None
     try:
-        if hasattr(sys.stdin, "reconfigure"):
-            sys.stdin.reconfigure(errors="replace")
+        if hasattr(sys.stdin, "buffer"):
+            raw_data = sys.stdin.buffer.read()
     except Exception:
-        pass
+        raw_data = None
 
-    try:
-        content = sys.stdin.readlines()
-    except Exception as e:
-        if args.verbose:
-            print(f"[Verbose] Failed to read standard input: {e}", file=sys.stderr)
-        return False
+    if raw_data is not None and len(raw_data) > 0:
+        if getattr(args, "stdin_encoding", None):
+            try:
+                text = raw_data.decode(args.stdin_encoding, errors="replace")
+                content = text.splitlines(keepends=True)
+            except Exception:
+                text = raw_data.decode("utf-8", errors="replace")
+                content = text.splitlines(keepends=True)
+        else:
+            encodings = ["utf-8", "utf-16", "cp932", "euc-jp", "shift_jis"]
+            content = None
+            for enc in encodings:
+                try:
+                    text = raw_data.decode(enc)
+                    content = text.splitlines(keepends=True)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            if content is None:
+                text = raw_data.decode("utf-8", errors="replace")
+                content = text.splitlines(keepends=True)
+    else:
+        try:
+            if hasattr(sys.stdin, "reconfigure"):
+                sys.stdin.reconfigure(errors="replace")
+            content = sys.stdin.readlines()
+        except Exception as e:
+            if args.verbose:
+                print(f"[Verbose] Failed to read standard input: {e}", file=sys.stderr)
+            return False
 
     return search_text_lines(content, "(standard input)", patterns, args)
 
@@ -689,6 +810,9 @@ def search_excel_file(filepath, patterns, args):
     for sheet in wb.worksheets:
         if limit_reached:
             break
+
+        if should_exclude_sheet(sheet.title, getattr(args, "sheet", []), getattr(args, "exclude_sheet", []), args.glob_case_sensitivity):
+            continue
 
         def get_cells_to_scan(s, s_rows, s_cols):
             if s_rows is not None:
@@ -843,6 +967,16 @@ def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_de
     if not include_hidden and norm_filename.startswith(".") and not no_default_exclude:
         return True
 
+    if os.name == "nt" and not include_hidden and not no_default_exclude:
+        try:
+            long_p = to_windows_long_path(filepath)
+            st = os.stat(long_p)
+            attrs = getattr(st, "st_file_attributes", 0)
+            if attrs & 0x6:  # FILE_ATTRIBUTE_HIDDEN (0x2) | FILE_ATTRIBUTE_SYSTEM (0x4)
+                return True
+        except Exception:
+            pass
+
     if not no_default_exclude:
 
         lower_name = norm_filename.lower()
@@ -925,7 +1059,7 @@ def determine_files_output_mode(args):
 
 
 def determine_is_regex(args):
-    regex_flags = ["-E", "--extended-regexp", "-P", "--perl-regexp", "--regex"]
+    regex_flags = ["-E", "--extended-regexp", "-P", "--perl-regexp", "--regex", "-G", "--basic-regexp"]
     fixed_flags = ["-F", "--fixed-strings"]
     
     last_regex_idx = -1
@@ -938,7 +1072,7 @@ def determine_is_regex(args):
             last_fixed_idx = idx
             
     if last_regex_idx == -1 and last_fixed_idx == -1:
-        return args.regex
+        return args.regex or getattr(args, "basic_regexp", False)
         
     return last_regex_idx > last_fixed_idx
 
@@ -982,7 +1116,24 @@ def main():
     args = parser.parse_args()
     configure_output_newline(args.newline)
 
-    
+    if args.files_from:
+        if args.files_from == "-":
+            raw = sys.stdin.read()
+        else:
+            ff_file = os.path.expanduser(os.path.expandvars(args.files_from))
+            ff_file = to_windows_long_path(ff_file)
+            if not os.path.exists(ff_file):
+                if not args.no_messages and not args.quiet:
+                    print(f"officegrep: {args.files_from}: No such file or directory", file=sys.stderr)
+                sys.exit(2)
+            with open(ff_file, "r", encoding="utf-8", errors="replace") as f:
+                raw = f.read()
+        if "\0" in raw:
+            entries = [e.strip() for e in raw.split("\0") if e.strip()]
+        else:
+            entries = [e.strip() for e in raw.splitlines() if e.strip()]
+        args.path.extend(entries)
+
     if (args.file or args.regexp or args.regex_e) and args.pattern is not None:
         args.path.insert(0, args.pattern)
         args.pattern = None
@@ -999,7 +1150,6 @@ def main():
             pass
 
     if not args.path:
-
         args.path = ["-"]
 
     if args.directories:
@@ -1018,11 +1168,12 @@ def main():
         
     file_patterns = load_patterns_from_files(args.file)
     patterns = []
+    is_bre = getattr(args, "basic_regexp", False)
     if args.pattern is not None and args.pattern != "":
-        patterns = compile_patterns(args.pattern, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        patterns = compile_patterns(args.pattern, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
         
     if args.regexp:
-        compiled_regexp = compile_patterns(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_regexp = compile_patterns(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
         patterns.extend(compiled_regexp)
 
     if args.regex_e:
@@ -1030,7 +1181,7 @@ def main():
         patterns.extend(compiled_regex_e)
 
     if file_patterns:
-        compiled_file_patterns = compile_patterns(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_file_patterns = compile_patterns(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
         patterns.extend(compiled_file_patterns)
         
     if not patterns:
