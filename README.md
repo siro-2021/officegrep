@@ -210,7 +210,9 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--exclude-dir=DIR` | | Skip directories matching DIR. |
 | `--no-default-exclude`| | Disable default exclusions (VCS/IDE directories and OS/Office metadata files). |
 | `--path-separator=SEP`| `--path-sep` | Set path separator for output (`slash` for `/`, `backslash` for `\`, `native` for OS default). |
+| `--newline=MODE` | | Set line ending character for standard output (`lf` for `\n`, `crlf` for `\r\n`, `native`). |
 | `--glob-case-sensitivity=MODE`| `--glob-case` | Set case sensitivity for glob patterns (`sensitive`, `insensitive`, `os`). |
+
 | `--hidden` | | Include hidden files (filenames starting with '.') in wildcard matching and searches. |
 | `--text-only` | `-I`, `--text-files` | Process only text files (skip Excel and binary files). |
 | `--excel-only` | `--excel-files` | Process only Excel spreadsheets (.xlsx, .xlsm; skip text and binary files). |

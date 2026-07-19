@@ -33,7 +33,18 @@ def colorize(text, color_code, use_color):
         return text
     return f"{color_code}{text}{Colors.RESET}"
 
+def configure_output_newline(newline_option):
+    if newline_option == "native":
+        return
+    newline_char = "\n" if newline_option == "lf" else "\r\n"
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(newline=newline_char)
+    except Exception:
+        pass
+
 def format_path_separator(path_str, sep_choice):
+
     if not path_str or sep_choice == "native":
         return path_str
     if sep_choice in ("slash", "/"):
@@ -184,6 +195,9 @@ def get_parser():
                         help="Disable default exclusions (VCS/IDE directories and OS/Office metadata files).")
     parser.add_argument("--path-separator", "--path-sep", choices=["slash", "backslash", "native"], default="native",
                         help="Set path separator in output ('slash' for '/', 'backslash' for '\\', 'native' for OS default).")
+    parser.add_argument("--newline", choices=["lf", "crlf", "native"], default="native",
+                        help="Set line ending character for standard output ('lf' for '\\n', 'crlf' for '\\r\\n', 'native' for OS default).")
+
     parser.add_argument("--glob-case-sensitivity", "--glob-case", choices=["sensitive", "insensitive", "os"], default="os",
                         help="Set case sensitivity for glob patterns in --include, --exclude, and --exclude-dir ('sensitive', 'insensitive', or 'os').")
     parser.add_argument("--hidden", action="store_true",
@@ -872,6 +886,8 @@ def determine_show_filename(is_multi_file):
 def main():
     parser = get_parser()
     args = parser.parse_args()
+    configure_output_newline(args.newline)
+
     
     if (args.file or args.regexp or args.regex_e) and args.pattern is not None:
         args.path.insert(0, args.pattern)
