@@ -183,8 +183,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-r` | `--recursive` | Search directories recursively, without following symbolic links. |
 | `-R` | `--dereference-recursive` | Search directories recursively, following all symbolic links. |
 | `--dereference` | | Follow symbolic links in recursive directory searches. |
-
 | `-E`, `-P`, `--regex` | `--extended-regexp` / `--perl-regexp` | Treat pattern as a regular expression. |
+| `-G` | `--basic-regexp` | Interpret pattern as a POSIX Basic Regular Expression (BRE). |
 | `-F` | `--fixed-strings` | Interpret patterns as fixed strings (default; overrides regex flags if placed after). |
 | `-l` | `--files-with-matches` | Only print the names of files with matching lines/cells. |
 | `-L` | `--files-without-match` | Only print the names of files that contain no matches. |
@@ -204,7 +204,10 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-s` | `--no-messages` | Suppress error messages about nonexistent or unreadable files. |
 
 | `-m NUM` | `--max-count=NUM` | Stop reading a file after NUM matching lines/cells. |
+| `-M NUM` | `--max-line-length=NUM`, `--max-columns` | Truncate printed line/cell text if longer than NUM characters. |
 | `-f FILE` | `--file=FILE` | Obtain search patterns from FILE, one per line (multiple allowed, OR search). |
+| `--files-from=FILE` | | Read target file list from FILE (use '-' for STDIN). |
+| `--stdin-encoding=ENC`| | Specify text encoding for standard input (e.g., `utf-8`, `cp932`, `utf-16le`). |
 | `-e PATTERN` | `--regexp=PATTERN` | Specify a search pattern (multiple allowed, OR search). |
 | `--regex-e=PATTERN` | | Interpret this pattern as regex, regardless of the global `--regex` flag. |
 | `--include=PAT` | | Search only files whose base name matches PAT (supports wildcards `*`, `?`). |
@@ -228,8 +231,12 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-B NUM` | `--before-context` | Print NUM lines/rows of leading context before matching lines/cells. |
 | `-A NUM` | `--after-context` | Print NUM lines/rows of trailing context after matching lines/cells. |
 | `-C NUM` | `--context` | Print NUM lines/rows of output context. |
+| `--group-separator=SEP`| | Set group separator string for context lines (default: `--`). |
+| `--no-group-separator` | | Do not print group separators between context blocks. |
 | **Excel Options** | | |
 | `--no-sheetname` | | Suppress sheet names in Excel output. |
+| `--sheet=PAT` | | Search only Excel worksheets matching PAT (supports wildcards `*`, `?`). |
+| `--exclude-sheet=PAT` | | Skip Excel worksheets matching PAT (supports wildcards `*`, `?`). |
 | `--before-col=NUM` | | Print NUM columns of leading context to the left of matching cells. |
 | `--after-col=NUM` | | Print NUM columns of trailing context to the right of matching cells. |
 | `--col-context=NUM` | | Print NUM columns of output context to the left and right of matching cells. |
