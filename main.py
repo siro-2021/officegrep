@@ -19,6 +19,44 @@ class Colors:
     SEPARATOR = "\033[36m"    # Cyan
     RESET = "\033[0m"
 
+def enable_windows_ansi_support():
+    if os.name == "nt":
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.GetStdHandle(-11)
+            mode = ctypes.c_ulong()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                kernel32.SetConsoleMode(handle, mode.value | 0x0004)
+        except Exception:
+            pass
+
+def init_colors_from_env():
+    grep_colors = os.environ.get("GREP_COLORS")
+    grep_color = os.environ.get("GREP_COLOR")
+
+    if grep_colors:
+        parts = grep_colors.split(":")
+        for part in parts:
+            if "=" in part:
+                k, v = part.split("=", 1)
+                k = k.strip()
+                v = v.strip()
+                if v:
+                    code = f"\033[{v}m"
+                    if k in ("ms", "mt", "cx", "rv"):
+                        Colors.MATCH = code
+                    elif k == "fn":
+                        Colors.FILENAME = code
+                    elif k == "ln":
+                        Colors.LOCATION = code
+                    elif k == "se":
+                        Colors.SEPARATOR = code
+    elif grep_color:
+        v = grep_color.strip()
+        if v:
+            Colors.MATCH = f"\033[{v}m"
+
 def should_use_color(color_arg):
     if color_arg == "never":
         return False
@@ -42,29 +80,39 @@ def format_path_separator(path_str, sep_choice):
         return path_str.replace("/", "\\")
     return path_str
 
+def normalize_path(path_str):
+    if not path_str:
+        return path_str
+    return path_str.replace("\\", "/")
+
 def match_glob(name, pattern, sensitivity="os"):
+    norm_name = normalize_path(name)
+    norm_pattern = normalize_path(pattern)
     if sensitivity == "sensitive":
-        return fnmatch.fnmatchcase(name, pattern)
+        return fnmatch.fnmatchcase(norm_name, norm_pattern)
     elif sensitivity == "insensitive":
-        return fnmatch.fnmatchcase(name.lower(), pattern.lower())
+        return fnmatch.fnmatchcase(norm_name.lower(), norm_pattern.lower())
     else:
-        return fnmatch.fnmatch(name, pattern)
+        if os.name == 'nt':
+            return fnmatch.fnmatch(norm_name.lower(), norm_pattern.lower())
+        return fnmatch.fnmatch(norm_name, norm_pattern)
 
 def expand_path_entry(path_entry, glob_case="os", include_hidden=False):
     if path_entry == "-":
         return ["-"]
-    if glob.has_magic(path_entry) or not os.path.exists(path_entry):
+    expanded_entry = os.path.expanduser(os.path.expandvars(path_entry))
+    if glob.has_magic(expanded_entry) or not os.path.exists(expanded_entry):
 
         kwargs = {"recursive": True}
         if sys.version_info >= (3, 11):
             kwargs["include_hidden"] = include_hidden
-        matched = glob.glob(path_entry, **kwargs)
+        matched = glob.glob(expanded_entry, **kwargs)
         if not matched:
             return []
         matched.sort()
         return matched
     else:
-        return [path_entry]
+        return [expanded_entry]
 
 def classify_file(filepath):
     _, ext = os.path.splitext(filepath.lower())
@@ -126,6 +174,12 @@ def get_parser():
     parser.add_argument("-r", "--recursive", action="store_true", help="Search directories recursively, without following symbolic links.")
     parser.add_argument("-R", "--dereference-recursive", action="store_true", help="Search directories recursively, following all symbolic links.")
     parser.add_argument("--dereference", action="store_true", help="Follow symbolic links when performing recursive directory search.")
+    parser.add_argument("-d", "--directories", choices=["read", "recurse", "skip"], default=None,
+                        help="Analyze directories: 'read' (treat directory as file), 'recurse' (recursively search), 'skip' (silently skip directories).")
+    parser.add_argument("-T", "--initial-tab", action="store_true",
+                        help="Make tabs line up (if needed) for visual alignment.")
+    parser.add_argument("--encoding", default=None,
+                        help="Specify text file encoding (e.g. utf-8, cp932, euc-jp). Overrides default encoding autodetection.")
 
     parser.add_argument("--regex", "-E", "--extended-regexp", "-P", "--perl-regexp", action="store_true",
                         help="Treat pattern as a regular expression.")
@@ -346,8 +400,10 @@ def search_text_lines(content, display_name, patterns, args):
         after_ctx = max(args.after_context, args.context)
         
         filepath_colored = colorize(disp_filepath, Colors.FILENAME, args.use_color)
-        sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
-        sep_dash = colorize("-", Colors.SEPARATOR, args.use_color)
+        sep_colon_str = ":\t" if getattr(args, "initial_tab", False) else ":"
+        sep_dash_str = "-\t" if getattr(args, "initial_tab", False) else "-"
+        sep_colon = colorize(sep_colon_str, Colors.SEPARATOR, args.use_color)
+        sep_dash = colorize(sep_dash_str, Colors.SEPARATOR, args.use_color)
 
         
         if before_ctx > 0 or after_ctx > 0:
@@ -385,18 +441,18 @@ def search_text_lines(content, display_name, patterns, args):
                         for matched_text in line_matches[idx]:
                             matched_colored = colorize(matched_text, Colors.MATCH, args.use_color)
                             if args.location_only:
-                                print(prefix.rstrip(":-"))
+                                print(prefix.rstrip(":-\t"))
                             else:
                                 print(f"{prefix}{matched_colored}")
                     else:
                         line_disp = highlight_matches(clean_line, patterns, args.use_color)
                         if args.location_only:
-                            print(prefix.rstrip(":-"))
+                            print(prefix.rstrip(":-\t"))
                         else:
                             print(f"{prefix}{line_disp}")
                 else:
                     if args.location_only:
-                        print(prefix.rstrip(":-"))
+                        print(prefix.rstrip(":-\t"))
                     else:
                         print(f"{prefix}{clean_line}")
                 last_printed = idx
@@ -430,7 +486,8 @@ def search_text_lines(content, display_name, patterns, args):
 
     if args.count:
         filepath_colored = colorize(disp_filepath, Colors.FILENAME, args.use_color)
-        sep_colon = colorize(":", Colors.SEPARATOR, args.use_color)
+        sep_colon_str = ":\t" if getattr(args, "initial_tab", False) else ":"
+        sep_colon = colorize(sep_colon_str, Colors.SEPARATOR, args.use_color)
         if not args.show_filename:
             print(f"{match_count}")
         else:
@@ -447,7 +504,10 @@ def search_text_file(filepath, patterns, args):
     if args.verbose:
         print(f"[Verbose] Searching text file: {disp_filepath}", file=sys.stderr)
         
-    encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
+    if getattr(args, "encoding", None):
+        encodings = [args.encoding]
+    else:
+        encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
     content = None
     used_encoding = None
     
@@ -800,16 +860,31 @@ def search_excel_file(filepath, patterns, args):
 
     return match_count > 0
 
+def is_path_matched(norm_full_path, norm_base_name, pattern, sensitivity="os"):
+    norm_pat = normalize_path(pattern)
+    if "/" in norm_pat:
+        if norm_pat.startswith("/"):
+            return match_glob(norm_full_path, norm_pat, sensitivity)
+        else:
+            return (match_glob(norm_full_path, norm_pat, sensitivity) or
+                    match_glob(norm_full_path, f"*/{norm_pat}", sensitivity) or
+                    match_glob(norm_full_path, f"*{norm_pat}", sensitivity))
+    else:
+        return match_glob(norm_base_name, norm_pat, sensitivity)
+
 def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_default_exclude=False, glob_case="os", include_hidden=False):
-    if not include_hidden and filename.startswith(".") and not no_default_exclude:
+    norm_filename = normalize_path(filename)
+    norm_filepath = normalize_path(filepath)
+
+    if not include_hidden and norm_filename.startswith(".") and not no_default_exclude:
         return True
 
     if not no_default_exclude:
 
-        lower_name = filename.lower()
-        if (filename.startswith("~$") or lower_name.endswith(".tmp") or
-            filename.endswith("~") or lower_name.endswith(".swp") or
-            lower_name.endswith(".swo") or filename.startswith(".#")):
+        lower_name = norm_filename.lower()
+        if (norm_filename.startswith("~$") or lower_name.endswith(".tmp") or
+            norm_filename.endswith("~") or lower_name.endswith(".swp") or
+            lower_name.endswith(".swo") or norm_filename.startswith(".#")):
             return True
             
         if lower_name in [".ds_store", "thumbs.db", "desktop.ini"]:
@@ -820,13 +895,13 @@ def should_exclude(filepath, filename, exclude_patterns, include_patterns, no_de
             return True
             
     for pattern in exclude_patterns:
-        if match_glob(filename, pattern, glob_case):
+        if is_path_matched(norm_filepath, norm_filename, pattern, glob_case):
             return True
             
     if include_patterns:
         matched_include = False
         for pattern in include_patterns:
-            if match_glob(filename, pattern, glob_case):
+            if is_path_matched(norm_filepath, norm_filename, pattern, glob_case):
                 matched_include = True
                 break
         if not matched_include:
@@ -839,7 +914,8 @@ def load_patterns_from_files(files):
     patterns = []
     encodings = ["utf-8", "euc-jp", "cp932", "shift_jis"]
     
-    for filepath in files:
+    for raw_filepath in files:
+        filepath = os.path.expanduser(os.path.expandvars(raw_filepath))
         if not os.path.exists(filepath):
             print(f"Error: Pattern file not found: {filepath}", file=sys.stderr)
             sys.exit(2)
@@ -935,6 +1011,9 @@ def determine_show_filename(is_multi_file):
     return is_multi_file
 
 def main():
+    enable_windows_ansi_support()
+    init_colors_from_env()
+
     parser = get_parser()
     args = parser.parse_args()
     
@@ -949,6 +1028,12 @@ def main():
     if not args.path:
         args.path = ["-"]
 
+    if args.directories:
+        dir_action = args.directories
+    elif args.recursive or args.dereference_recursive:
+        dir_action = "recurse"
+    else:
+        dir_action = "read"
 
     if args.pattern is None and not args.regexp and not args.regex_e and not args.file:
         parser.error("PATTERN is required when -e/--regexp, --regex-e, and -f/--file are not specified.")
@@ -1008,8 +1093,9 @@ def main():
         matched_paths = expand_path_entry(path_entry, glob_case=args.glob_case_sensitivity, include_hidden=args.hidden)
             
         if not matched_paths:
-            if not args.quiet:
-                print(f"Error: No files or directories matched the path/pattern: {path_entry}", file=sys.stderr)
+            if not args.quiet and not args.no_messages:
+                disp_entry = format_path_separator(path_entry, getattr(args, "path_separator", "native"))
+                print(f"officegrep: {disp_entry}: No such file or directory", file=sys.stderr)
             has_glob_error = True
             continue
             
@@ -1024,29 +1110,30 @@ def main():
                     files_to_search.append(norm_p)
             elif os.path.isdir(norm_p):
                 dir_name = os.path.basename(norm_p)
-                if not args.no_default_exclude and dir_name in [".git", ".svn", ".idea", ".zed"]:
-                    continue
+                norm_dir_path = normalize_path(norm_p)
+                
                 matched_exclude_dir = False
                 for pattern in args.exclude_dir:
-                    if match_glob(dir_name, pattern, args.glob_case_sensitivity):
+                    if is_path_matched(norm_dir_path, dir_name, pattern, args.glob_case_sensitivity):
                         matched_exclude_dir = True
                         break
                 if matched_exclude_dir:
                     continue
 
-                is_recursive = args.recursive or args.dereference_recursive
-                follow_links = args.dereference_recursive or args.dereference
-
-                if is_recursive:
+                if dir_action == "skip":
+                    continue
+                elif dir_action == "recurse":
+                    follow_links = args.dereference_recursive or args.dereference
                     for root, dirs, files in os.walk(norm_p, followlinks=follow_links):
-
                         pruned_dirs = []
                         for d in dirs:
+                            full_d = os.path.join(root, d)
+                            norm_d_path = normalize_path(full_d)
                             if not args.no_default_exclude and d in [".git", ".svn", ".idea", ".zed"]:
                                 continue
                             matched_exclude = False
                             for pattern in args.exclude_dir:
-                                if match_glob(d, pattern, args.glob_case_sensitivity):
+                                if is_path_matched(norm_d_path, d, pattern, args.glob_case_sensitivity):
                                     matched_exclude = True
                                     break
                             if matched_exclude:
@@ -1059,7 +1146,10 @@ def main():
                             full_path = os.path.join(root, file)
                             if not should_exclude(full_path, file, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
                                 files_to_search.append(full_path)
-                else:
+                elif dir_action == "read":
+                    if not args.no_messages and not args.quiet:
+                        disp_p = format_path_separator(p, getattr(args, "path_separator", "native"))
+                        print(f"officegrep: {disp_p}: Is a directory", file=sys.stderr)
                     for entry in os.scandir(norm_p):
                         if entry.is_file():
                             if not should_exclude(entry.path, entry.name, args.exclude, args.include, args.no_default_exclude, args.glob_case_sensitivity, args.hidden):
