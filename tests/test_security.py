@@ -80,3 +80,52 @@ class TestSecurityFixes:
         res_sandbox = cli_runner(["--sandbox", "external_secret", str(f_ext)], cwd=str(cwd_dir))
         assert res_sandbox.returncode == 2  # Glob / path resolution error
         assert "Access denied in sandbox mode" in res_sandbox.stderr
+
+    def test_sandbox_mode_symlink_traversal(self, cli_runner, tmp_path):
+        """Test that sandbox mode prevents accessing external files via symbolic links in CWD."""
+        # Create an external file
+        external_file = tmp_path / "external.txt"
+        external_file.write_text("symlink_target_data\n", encoding="utf-8")
+        
+        # Simulated CWD inside tmp_path
+        cwd_dir = tmp_path / "cwd"
+        os.makedirs(cwd_dir, exist_ok=True)
+        
+        # Create a symlink inside cwd pointing to external file
+        link_path = cwd_dir / "symlink.txt"
+        try:
+            os.symlink(str(external_file), str(link_path))
+        except (OSError, PermissionError):
+            pytest.skip("Environment does not support symlink creation without admin rights")
+            
+        # Without sandbox: should successfully follow the symlink and find the data
+        res_normal = cli_runner(["symlink_target_data", "symlink.txt"], cwd=str(cwd_dir))
+        assert res_normal.returncode == 0
+        assert "symlink_target_data" in res_normal.stdout
+        
+        # With sandbox: should resolve the symlink target (external) and block access (Access denied)
+        res_sandbox = cli_runner(["--sandbox", "symlink_target_data", "symlink.txt"], cwd=str(cwd_dir))
+        assert res_sandbox.returncode == 2
+        assert "Access denied in sandbox mode" in res_sandbox.stderr
+
+    def test_excel_sparse_sheet_limitation(self, cli_runner, tmp_path):
+        """Test that Excel files with too many rows or columns (sparse sheets) are skipped unless --allow-large-files is set."""
+        xlsx_path = tmp_path / "sparse.xlsx"
+        
+        # Create a sparse workbook with 100,001 rows
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "SparseSheet"
+        # Write a value to the 100,005th row to force max_row > 100000
+        ws.cell(row=100005, column=1, value="sparse_match")
+        wb.save(xlsx_path)
+        
+        # By default, should skip because of extreme row count
+        res = cli_runner(["sparse_match", str(xlsx_path)])
+        assert res.returncode == 1  # Skipped, no matches
+        assert "dimensions are too large" in res.stderr
+        
+        # Allowed with --allow-large-files (will successfully find the value)
+        res_allowed = cli_runner(["--allow-large-files", "sparse_match", str(xlsx_path)])
+        assert res_allowed.returncode == 0
+        assert "SparseSheet" in res_allowed.stdout
