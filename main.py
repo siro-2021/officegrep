@@ -318,7 +318,6 @@ def get_parser():
     parser = configargparse.ArgumentParser(
         prog="officegrep",
         description="Search text and Excel files for a pattern, like grep, with location info.",
-        default_config_files=['.officegreprc'],
         formatter_class=configargparse.ArgumentDefaultsHelpFormatter,
         add_help=False,
         default_config_files=["~/.officegreprc", "~/.config/officegrep/config", ".officegreprc"],
