@@ -11,7 +11,7 @@ import configargparse
 import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 class Colors:
     MATCH = "\033[1;31m"      # Bold Red
