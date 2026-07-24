@@ -323,6 +323,7 @@ def get_parser():
         default_config_files=["~/.officegreprc", "~/.config/officegrep/config", ".officegreprc"],
         ignore_unknown_config_file_keys=True
     )
+
     parser.add_argument("--config", "--config-file", is_config_file=True, help="Path to a configuration file.")
     parser.add_argument("--help", action="help", help="show this help message and exit")
     parser.add_argument("pattern", metavar="PATTERN", nargs="?", default=None,
