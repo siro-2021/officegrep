@@ -21,18 +21,18 @@ class TestConfigFileSupport:
         assert "UPPERCASE_MATCH" in res_cfg.stdout
 
     def test_default_officegreprc_in_cwd(self, cli_runner, tmp_path):
-        """Test automatic loading of default .officegreprc in current working directory."""
+        """Verify that default .officegreprc in current working directory is NOT automatically loaded due to security reasons."""
         rc_path = tmp_path / ".officegreprc"
         rc_path.write_text("ignore-case = true\npath-separator = slash\n", encoding="utf-8")
-
+    
         f1 = tmp_path / "sample.txt"
         f1.write_text("DEFAULT_RC_MATCH\n", encoding="utf-8")
-
-        # Run command using tmp_path as cwd
+    
+        # Run command using tmp_path as cwd without explicit config. It should fail to match (exit code 1)
+        # because CWD configuration file is no longer automatically loaded.
         res = cli_runner(["-H", "default_rc_match", "sample.txt"], cwd=str(tmp_path))
-        assert res.returncode == 0
-        assert "DEFAULT_RC_MATCH" in res.stdout
-        assert "sample.txt" in res.stdout
+        assert res.returncode == 1
+        assert "DEFAULT_RC_MATCH" not in res.stdout
 
     def test_config_file_exclude_patterns(self, cli_runner, tmp_path):
         """Test exclude patterns specified inside configuration file."""
