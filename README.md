@@ -27,7 +27,7 @@ It is cross-platform (Linux, macOS, Windows) and optimized for both Unix shells 
   - Restrict the search scope to specific rows/columns (`--search-row`, `--search-column`).
   - Output associated row/column context values transposed alongside the match (`--output-row`, `--output-column`).
 - **Configuration Files (`.officegreprc`)**:
-  - Automatically loads default CLI options from `~/.officegreprc`, `~/.config/officegrep/config`, or `./.officegreprc` (or a custom file via `--config`).
+  - Automatically loads default CLI options from `~/.officegreprc` or `~/.config/officegrep/config` (or a custom file via `--config`).
 - **Automatic `.gitignore` Support**:
   - Automatically parses `.gitignore` files during recursive directory searches (enabled by default; toggle with `--git-ignore`/`--no-git-ignore`).
 
@@ -47,7 +47,7 @@ While `officegrep` provides familiar `grep` CLI options (`-i`, `-r`, `-v`, `-n`,
 | **Directory Input (without `-r`)** | Errors (`Is a directory`) | **Prints warning (`Is a directory`) & searches top-level files** (use `-r` / `-d recurse` for subdirectories) |
 | **Default File Exclusions** | None (searches all files) | **Auto-excludes VCS/IDE folders (`.git`, etc.), OS/Office temp files, hidden files, and respects `.gitignore` rules** |
 | **Text Encoding Auto-detection**| Uses system locale (`LANG`) | **Auto-detects UTF-8 (with BOM) → UTF-16 → CP932 → EUC-JP → Shift_JIS per file** |
-| **Configuration File Support**| None (requires alias or script wrapper) | **Auto-reads `.officegreprc` from home/XDG/CWD (or custom via `--config`)** |
+| **Configuration File Support**| None (requires alias or script wrapper) | **Auto-reads `.officegreprc` from home/XDG (or custom via `--config`)** |
 
 ---
 
@@ -203,6 +203,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--version` | | Show program's version number and exit. |
 | `--config=FILE` | `--config-file=FILE` | Load configuration options from FILE. |
 | `--verbose` | | Display verbose run execution details (encoding info, skipped files, etc.) to stderr. |
+| `--sandbox` | | Run in sandbox mode (disables environment variable expansion and restricts search to paths under current directory). |
 | `-q` | `--quiet`, `--silent` | Quiet mode. Do not write to stdout/stderr. Exit with code 0 if a match is found. |
 | `-s` | `--no-messages` | Suppress error messages about nonexistent or unreadable files. |
 | `--color[=WHEN]` | `--colour` | Highlight matching strings, file names, and line numbers (`always`, `never`, `auto`). |
@@ -218,6 +219,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `-w` | `--word-regexp` | Force pattern to match only whole words. |
 | `-e PATTERN` | `--regexp=PATTERN` | Specify a search pattern (multiple allowed, OR search). |
 | `--regex-e=PATTERN` | | Interpret this pattern as regex, regardless of the global `--regex` flag. |
+| `--force-unsafe-regex`| | Force execution of potentially unsafe regular expressions (vulnerable to ReDoS). |
 | `-f FILE` | `--file=FILE` | Obtain search patterns from FILE, one per line (multiple allowed, OR search). |
 | **File Selection & Traversal** | | |
 | `-r` | `--recursive` | Search directories recursively, without following symbolic links. |
@@ -272,6 +274,7 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 | `--output-column=ROWS`| | Output specified row(s) in the same column as matching cells. |
 | `--output-row=COLS` | | Output specified column(s) in the same row as matching cells. |
 | `--order-by-column` | `--col-order` | Order `--output-row` columns in natural A->Z order instead of placing target cell value first. |
+| `--allow-large-files` | | Allow processing of large Excel files (>50MB or >100,000 rows / 1,000 columns) without size limitation warning. |
 | `--search-column=COLS`| | Limit search to specified column(s) (e.g., `C`, `C,K`, or `C:K`). |
 | `--search-row=ROWS` | | Limit search to specified row(s) (e.g., `5`, `5,10`, or `5:10`). |
 
@@ -283,7 +286,8 @@ officegrep "Confirmed" --search-row "3,5" status.xlsx
 
 1. `~/.officegreprc` (User home directory)
 2. `~/.config/officegrep/config` (XDG standard config path)
-3. `./.officegreprc` (Current working directory / repository root)
+
+*(Note: For security reasons, `.officegreprc` in the current working directory is no longer automatically loaded. To load a local configuration file, you must specify it explicitly).*
 
 You can also specify a custom configuration file using `--config` (or `--config-file`):
 
