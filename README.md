@@ -2,6 +2,7 @@
 
 [![Python Version](https://img.shields.io/badge/python-%3E%3D%203.11-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![uv](https://img.shields.io/badge/uv-purple?logo=uv&logoColor=white)](https://github.com/astral-sh/uv)
 
 `officegrep` is a lightweight, accurate, grep-like CLI tool that searches both text files and Excel files (`.xlsx`, `.xlsm`) with location details (such as line numbers, sheet names, and cell coordinates). 
 
