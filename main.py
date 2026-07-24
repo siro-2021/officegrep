@@ -11,7 +11,7 @@ import configargparse
 import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
 
-VERSION = "0.1.0"
+VERSION = "1.0.0"
 
 class Colors:
     MATCH = "\033[1;31m"      # Bold Red
@@ -255,10 +255,13 @@ def match_glob(name, pattern, sensitivity="os"):
             return fnmatch.fnmatch(norm_name.lower(), norm_pattern.lower())
         return fnmatch.fnmatch(norm_name, norm_pattern)
 
-def expand_path_entry(path_entry, glob_case="os", include_hidden=False):
+def expand_path_entry(path_entry, glob_case="os", include_hidden=False, sandbox=False):
     if path_entry == "-":
         return ["-"]
-    expanded_entry = os.path.expanduser(os.path.expandvars(path_entry))
+    if sandbox:
+        expanded_entry = os.path.expanduser(path_entry)
+    else:
+        expanded_entry = os.path.expanduser(os.path.expandvars(path_entry))
     if glob.has_magic(expanded_entry) or not os.path.exists(expanded_entry):
 
         kwargs = {"recursive": True}
@@ -320,7 +323,7 @@ def get_parser():
         description="Search text and Excel files for a pattern, like grep, with location info.",
         formatter_class=configargparse.ArgumentDefaultsHelpFormatter,
         add_help=False,
-        default_config_files=["~/.officegreprc", "~/.config/officegrep/config", ".officegreprc"],
+        default_config_files=["~/.officegreprc", "~/.config/officegrep/config"],
         ignore_unknown_config_file_keys=True
     )
 
@@ -456,6 +459,12 @@ def get_parser():
 
     parser.add_argument("--search-column", help="Limit search to specified column(s) (Excel xlsx/xlsm only). Takes columns (e.g. K, C,K, or C:K).")
     parser.add_argument("--search-row", help="Limit search to specified row(s) (Excel xlsx/xlsm only). Takes rows (e.g. 3, 3,5, or 3:5).")
+    parser.add_argument("--allow-large-files", action="store_true",
+                        help="Allow processing of large Excel files (>50MB) without size limitation warning.")
+    parser.add_argument("--force-unsafe-regex", action="store_true",
+                        help="Force execution of potentially unsafe regular expressions (vulnerable to ReDoS).")
+    parser.add_argument("--sandbox", action="store_true",
+                        help="Run in sandbox mode (disables env variable expansion and restricts search to paths under current directory or specified root).")
     return parser
 
 def parse_search_columns(col_str, arg_name="--search-column"):
@@ -522,7 +531,51 @@ def parse_search_rows(row_str, arg_name="--search-row"):
                 sys.exit(1)
     return rows
 
-def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, word_regexp=False, is_bre=False):
+def is_potentially_unsafe_regex(pattern):
+    # Check for nested quantifiers like (a+)+, (a*)*, (a|b+)+, or repeating groups
+    nested_quantifiers = [
+        r"\([^)]*[\*\+\{\}][^)]*\)[\*\+\{\}]",  # e.g., (a+)+ or (a*)*
+        r"\[[^\]]*[\*\+\{\}][^\]]*\][\*\+\{\}]",  # e.g., [a-z+]+
+        r"(\.\*){2,}",                            # e.g., .*.*
+        r"(\.\+){2,}",                            # e.g., .+.+
+    ]
+    for nq in nested_quantifiers:
+        if re.search(nq, pattern):
+            return True
+            
+    try:
+        depth = 0
+        has_quantifier_at_depth = {}
+        for idx, char in enumerate(pattern):
+            if char == '\\':
+                continue
+            elif char == '(':
+                depth += 1
+                has_quantifier_at_depth[depth] = False
+            elif char == ')':
+                if depth > 0:
+                    inner_has_q = has_quantifier_at_depth.get(depth, False)
+                    is_outer_q = False
+                    if idx + 1 < len(pattern) and pattern[idx + 1] in ('*', '+', '?'):
+                        is_outer_q = True
+                    elif idx + 1 < len(pattern) and pattern[idx + 1] == '{':
+                        is_outer_q = True
+                    
+                    if inner_has_q and is_outer_q:
+                        return True
+                    
+                    if inner_has_q and depth - 1 > 0:
+                        has_quantifier_at_depth[depth - 1] = True
+                    depth -= 1
+            elif char in ('*', '+', '{'):
+                if depth > 0:
+                    has_quantifier_at_depth[depth] = True
+    except Exception:
+        pass
+        
+    return False
+
+def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, word_regexp=False, is_bre=False, args=None):
     if isinstance(pattern_input, list):
         raw_patterns = pattern_input
     else:
@@ -549,6 +602,12 @@ def compile_patterns(pattern_input, is_regex, ignore_case, line_regexp=False, wo
             lead_b = r"\b" if re.match(r"^\w", p_stripped) else ""
             trail_b = r"\b" if re.search(r"\w$", p_stripped) else ""
             pattern_str = f"{lead_b}{pattern_str}{trail_b}"
+            
+        if is_regex and not getattr(args, "force_unsafe_regex", False):
+            if is_potentially_unsafe_regex(pattern_str):
+                print(f"Error: The pattern '{p_stripped}' is identified as potentially unsafe (could cause ReDoS). "
+                      f"Use --force-unsafe-regex to run it anyway.", file=sys.stderr)
+                sys.exit(1)
             
         try:
             patterns.append(re.compile(pattern_str, flags))
@@ -892,6 +951,16 @@ def search_excel_file(filepath, patterns, args):
                 print(f"officegrep: {disp_filepath}: {err_str}", file=sys.stderr)
         return False
         
+    # Check for sparse sheet DoS (extreme row/col counts)
+    if not getattr(args, "allow_large_files", False):
+        for sheet in wb.worksheets:
+            max_r = sheet.max_row
+            max_c = sheet.max_column
+            if (max_r is not None and max_r > 100000) or (max_c is not None and max_c > 1000):
+                if not args.no_messages:
+                    print(f"officegrep: {filepath}: Skipped because worksheet '{sheet.title}' dimensions are too large ({max_r}x{max_c}). Use --allow-large-files to process it.", file=sys.stderr)
+                return False
+        
     output_rows = parse_search_rows(args.output_column, "--output-column") if args.output_column else None
     output_cols = parse_search_columns(args.output_row, "--output-row") if args.output_row else None
     search_cols = parse_search_columns(args.search_column, "--search-column")
@@ -1227,7 +1296,10 @@ def main():
         if args.files_from == "-":
             raw = sys.stdin.read()
         else:
-            ff_file = os.path.expanduser(os.path.expandvars(args.files_from))
+            if getattr(args, "sandbox", False):
+                ff_file = os.path.expanduser(args.files_from)
+            else:
+                ff_file = os.path.expanduser(os.path.expandvars(args.files_from))
             ff_file = to_windows_long_path(ff_file)
             if not os.path.exists(ff_file):
                 if not args.no_messages and not args.quiet:
@@ -1277,18 +1349,18 @@ def main():
     patterns = []
     is_bre = getattr(args, "basic_regexp", False)
     if args.pattern is not None and args.pattern != "":
-        patterns = compile_patterns(args.pattern, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
+        patterns = compile_patterns(args.pattern, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre, args=args)
         
     if args.regexp:
-        compiled_regexp = compile_patterns(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
+        compiled_regexp = compile_patterns(args.regexp, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre, args=args)
         patterns.extend(compiled_regexp)
 
     if args.regex_e:
-        compiled_regex_e = compile_patterns(args.regex_e, True, args.ignore_case, args.line_regexp, args.word_regexp)
+        compiled_regex_e = compile_patterns(args.regex_e, True, args.ignore_case, args.line_regexp, args.word_regexp, args=args)
         patterns.extend(compiled_regex_e)
 
     if file_patterns:
-        compiled_file_patterns = compile_patterns(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre)
+        compiled_file_patterns = compile_patterns(file_patterns, args.regex, args.ignore_case, args.line_regexp, args.word_regexp, is_bre=is_bre, args=args)
         patterns.extend(compiled_file_patterns)
         
     if not patterns:
@@ -1312,17 +1384,47 @@ def main():
         if file_type == "TEXT" or (file_type == "BINARY" and getattr(args, "null_data", False)):
             return search_text_file(filepath, patterns, args)
         elif file_type == "EXCEL":
+            if not getattr(args, "allow_large_files", False):
+                try:
+                    actual_path = to_windows_long_path(filepath)
+                    file_size = os.path.getsize(actual_path)
+                    if file_size > 50 * 1024 * 1024:  # 50MB
+                        if not args.no_messages:
+                            print(f"officegrep: {filepath}: Skipped because the file is large ({file_size / (1024*1024):.1f}MB). Use --allow-large-files to process it.", file=sys.stderr)
+                        return False
+                except Exception as e:
+                    if args.verbose:
+                        print(f"[Verbose] Failed to check file size for {filepath}: {e}", file=sys.stderr)
             return search_excel_file(filepath, patterns, args)
         else:
             if args.verbose:
                 print(f"[Verbose] Skipped binary file: {filepath}", file=sys.stderr)
             return False
 
-
+    gitignore_cache = {}
     files_to_search = []
+    def is_safe_path(path_str):
+        if not getattr(args, "sandbox", False):
+            return True
+        if path_str == "-":
+            return True
+        try:
+            cwd_abs = os.path.realpath(os.getcwd())
+            path_abs = os.path.realpath(path_str)
+            common = os.path.commonpath([cwd_abs, path_abs])
+            return common == cwd_abs
+        except Exception:
+            return False
+
     has_glob_error = False
     for path_entry in args.path:
-        matched_paths = expand_path_entry(path_entry, glob_case=args.glob_case_sensitivity, include_hidden=args.hidden)
+        if getattr(args, "sandbox", False) and not is_safe_path(path_entry):
+            if not args.no_messages and not args.quiet:
+                print(f"officegrep: {path_entry}: Access denied in sandbox mode", file=sys.stderr)
+            has_glob_error = True
+            continue
+
+        matched_paths = expand_path_entry(path_entry, glob_case=args.glob_case_sensitivity, include_hidden=args.hidden, sandbox=args.sandbox)
             
         if not matched_paths:
             if not args.quiet and not args.no_messages:
@@ -1335,6 +1437,11 @@ def main():
         for p in matched_paths:
             if p == "-":
                 files_to_search.append("-")
+                continue
+            if getattr(args, "sandbox", False) and not is_safe_path(p):
+                if not args.no_messages and not args.quiet:
+                    print(f"officegrep: {p}: Access denied in sandbox mode", file=sys.stderr)
+                has_glob_error = True
                 continue
             norm_p = os.path.normpath(p)
 
@@ -1389,7 +1496,9 @@ def main():
                             while True:
                                 gi_file = os.path.join(check_dir, ".gitignore")
                                 if os.path.isfile(gi_file):
-                                    gitignore_matchers.append(GitIgnoreMatcher.parse_file(gi_file))
+                                    if gi_file not in gitignore_cache:
+                                        gitignore_cache[gi_file] = GitIgnoreMatcher.parse_file(gi_file)
+                                    gitignore_matchers.append(gitignore_cache[gi_file])
                                 parent_dir = os.path.dirname(check_dir)
                                 if check_dir == start_abs or parent_dir == check_dir:
                                     break
