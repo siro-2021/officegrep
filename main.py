@@ -951,6 +951,16 @@ def search_excel_file(filepath, patterns, args):
                 print(f"officegrep: {disp_filepath}: {err_str}", file=sys.stderr)
         return False
         
+    # Check for sparse sheet DoS (extreme row/col counts)
+    if not getattr(args, "allow_large_files", False):
+        for sheet in wb.worksheets:
+            max_r = sheet.max_row
+            max_c = sheet.max_column
+            if (max_r is not None and max_r > 100000) or (max_c is not None and max_c > 1000):
+                if not args.no_messages:
+                    print(f"officegrep: {filepath}: Skipped because worksheet '{sheet.title}' dimensions are too large ({max_r}x{max_c}). Use --allow-large-files to process it.", file=sys.stderr)
+                return False
+        
     output_rows = parse_search_rows(args.output_column, "--output-column") if args.output_column else None
     output_cols = parse_search_columns(args.output_row, "--output-row") if args.output_row else None
     search_cols = parse_search_columns(args.search_column, "--search-column")
@@ -1399,8 +1409,8 @@ def main():
         if path_str == "-":
             return True
         try:
-            cwd_abs = os.path.abspath(os.getcwd())
-            path_abs = os.path.abspath(path_str)
+            cwd_abs = os.path.realpath(os.getcwd())
+            path_abs = os.path.realpath(path_str)
             common = os.path.commonpath([cwd_abs, path_abs])
             return common == cwd_abs
         except Exception:
