@@ -15,12 +15,10 @@ We issue security updates and patches for the current major release of `officegr
 
 If you discover a potential security vulnerability or safety issue (e.g., untrusted file parsing issues, potential ReDoS vulnerabilities) in `officegrep`, **please do not report it via public GitHub Issues or Pull Requests**.
 
-Instead, please use one of the following private reporting options:
+Instead, please use the following private reporting option:
 
-### GitHub Private Vulnerability Reporting (Recommended)
+### GitHub Private Vulnerability Reporting
 Go to the **[Security]** tab of this repository and click **[Report a vulnerability]** to submit a private report.
-
----
 
 ## Response Process
 
