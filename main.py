@@ -6,12 +6,33 @@ import fnmatch
 import glob
 
 import locale
-from pathlib import PurePath
+from pathlib import Path, PurePath
+from importlib.metadata import version, PackageNotFoundError
 import configargparse
 import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
 
-VERSION = "1.1.0"
+def get_version() -> str:
+    # 1. インストールされたパッケージのメタデータから取得を試みる
+    try:
+        return version("officegrep")
+    except PackageNotFoundError:
+        pass
+
+    # 2. 未インストールの直接実行時は、ソースツリーの pyproject.toml から取得を試みる
+    try:
+        pyproject_path = Path(__file__).parent / "pyproject.toml"
+        if pyproject_path.exists():
+            import tomllib
+            with open(pyproject_path, "rb") as f:
+                data = tomllib.load(f)
+                return data.get("project", {}).get("version", "unknown")
+    except Exception:
+        pass
+
+    return "unknown"
+
+VERSION = get_version()
 
 class Colors:
     MATCH = "\033[1;31m"      # Bold Red
