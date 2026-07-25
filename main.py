@@ -13,13 +13,13 @@ import openpyxl
 from openpyxl.utils import get_column_letter, column_index_from_string
 
 def get_version() -> str:
-    # 1. インストールされたパッケージのメタデータから取得を試みる
+    # 1. Try to get version from installed package metadata
     try:
         return version("officegrep")
     except PackageNotFoundError:
         pass
 
-    # 2. 未インストールの直接実行時は、ソースツリーの pyproject.toml から取得を試みる
+    # 2. Try to get version from source tree's pyproject.toml when running uninstalled
     try:
         pyproject_path = Path(__file__).parent / "pyproject.toml"
         if pyproject_path.exists():
