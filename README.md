@@ -3,7 +3,7 @@
 [![Python Version](https://img.shields.io/badge/python-%3E%3D%203.11-blue.svg)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![uv](https://img.shields.io/badge/uv-purple?logo=uv&logoColor=white)](https://github.com/astral-sh/uv)
-[![CI](https://github.com/siro-2021/officegrep/actions/workflows/ci.yml/badge.svg)](https://github.com/siro-2021/officegrep/actions)
+[![CI](https://github.com/siro-2021/officegrep/actions/workflows/test.yml/badge.svg)](https://github.com/siro-2021/officegrep/actions)
 
 `officegrep` is a lightweight, accurate, grep-like CLI tool that searches both text files and Excel files (`.xlsx`, `.xlsm`) with location details (such as line numbers, sheet names, and cell coordinates). 
 
@@ -96,14 +96,53 @@ officegrep -r "error_code" ./logs/
 officegrep -i "python" main.py
 ```
 
-### 2. OR Search with Bracket Expansion
+### 2. Regular Expression Search
+
+By default, `officegrep` treats search patterns as literal strings. To use regular expressions, use the `-E` (or `--regex`) flag.
+
+```bash
+# Search for lines containing digits (0-9) using regex
+officegrep -E "[0-9]+" data.txt
+
+# Search for patterns containing 'error' followed by digits
+officegrep -E "error\d+" server.log
+
+# Perform a case-insensitive regex search
+officegrep -E -i "^import\s+[a-z]+" main.py
+```
+
+> [!IMPORTANT]
+> When `-E` / `--regex` is enabled, the bracket expansion syntax (`[pat1,pat2]` for OR search) is automatically disabled to prevent conflicts with regex character classes (e.g., `[a-z]`).
+
+### 3. OR Search
+
+`officegrep` provides multiple ways to perform OR searches (finding lines/cells matching any of the specified keywords).
+
+#### Option A: Bracket Expansion (Easiest)
+Use comma-separated keywords inside brackets `[query1,query2,...]`.
 
 ```bash
 # Search for "apple" OR "orange" OR "banana"
 officegrep "[apple,orange,banana]" fruit_list.xlsx
 ```
 
-### 3. Wildcard Path Search (Globbing)
+#### Option B: Multiple `-e` Flags
+Use multiple `-e` (or `--regexp`) options. This is useful when keywords contain spaces or commas.
+
+```bash
+# Search for "apple pie" OR "orange juice"
+officegrep -e "apple pie" -e "orange juice" dessert.txt
+```
+
+#### Option C: Regex OR operator (`|`)
+Enable regex search with `-E` (or `--regex`) and use the regex OR operator (`|`).
+
+```bash
+# Search for "apple" OR "orange" using regular expression
+officegrep -E "apple|orange" fruit_list.xlsx
+```
+
+### 4. Wildcard Path Search (Globbing)
 
 `officegrep` expands wildcards internally, making it work seamlessly even on Windows terminals that do not automatically expand wildcards.
 
@@ -111,7 +150,7 @@ officegrep "[apple,orange,banana]" fruit_list.xlsx
 officegrep "TODO" *.txt *.xlsx
 ```
 
-### 4. Standard Input (STDIN) & Pipeline Search
+### 5. Standard Input (STDIN) & Pipeline Search
 
 `officegrep` supports piping from standard input. Omit path arguments or use `-` to search STDIN.
 
@@ -124,6 +163,13 @@ cat server.log | officegrep -H "ERROR"
 
 # Search STDIN and local files simultaneously
 cat server.log | officegrep "ERROR" - local_app.log
+```
+
+You can also combine multiple `officegrep` commands using pipelines to perform **AND searches** (finding lines/cells that match multiple keywords).
+
+```bash
+# AND Search: Find lines in server.log containing BOTH "error" and "database"
+officegrep "error" server.log | officegrep "database"
 ```
 
 ---
