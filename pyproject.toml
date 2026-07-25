@@ -1,6 +1,7 @@
 [project]
 name = "officegrep"
-version = "1.1.0"
+version = "1.1.1"
+authors = [{name = "Siro"}]
 requires-python = ">=3.11"
 dependencies = [
     "configargparse>=1.7",
