@@ -17,11 +17,8 @@ If you discover a potential security vulnerability or safety issue (e.g., untrus
 
 Instead, please use one of the following private reporting options:
 
-### 1. GitHub Private Vulnerability Reporting (Recommended)
+### GitHub Private Vulnerability Reporting (Recommended)
 Go to the **[Security]** tab of this repository and click **[Report a vulnerability]** to submit a private report.
-
-### 2. Direct Contact
-If you are unable to use the GitHub reporting feature, please send an email directly to the maintainer:
 
 ---
 
